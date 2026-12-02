@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { POSTransaction, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings } from '../types';
 import { Printer, Download, X, Check, Copy, MessageCircle, Stamp, User, Edit3, ChevronDown, ChevronUp, Share2 } from 'lucide-react';
@@ -101,8 +101,17 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
   const receiptTotal = receipt.total ?? receipt.totalAmount ?? 0;
   const discount = receipt.discount ?? 0;
 
+  const sortedReceiptItems = useMemo(() => {
+    const raw = receipt.items || [];
+    return [...raw].sort((a, b) => {
+      const priceA = Number(a.price ?? a.product?.price ?? 0);
+      const priceB = Number(b.price ?? b.product?.price ?? 0);
+      return priceB - priceA;
+    });
+  }, [receipt.items]);
+
   // Item-level tax classification and subtotal grouping
-  const taxAnalysis = groupCartItemsByTaxStatus(receipt.items || [], {
+  const taxAnalysis = groupCartItemsByTaxStatus(sortedReceiptItems, {
     vatPercentage: vatPct,
     includeVat: isVatApplicable,
     discount,
@@ -185,7 +194,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
       (showLoanBreakdown && receipt.loanGuarantorName) ? `MDHAMINI: ${receipt.loanGuarantorName} ${receipt.loanGuarantorPhone ? `(${receipt.loanGuarantorPhone})` : ''}` : '',
       `----------------------------------------`,
       `BIDHAA / ITEMS:`,
-      ...receipt.items.map(item => {
+      ...sortedReceiptItems.map(item => {
         const serials = item.serialNumbers && item.serialNumbers.length > 0 ? ` [S/N: ${item.serialNumbers.join(', ')}]` : '';
         const tier = item.priceTier === 'wholesale' ? ' (Wholesale)' : '';
         const taxBadge = taxAnalysis.isMixed
@@ -931,7 +940,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                 <span>{isSwahili ? 'MAELEZO YA BIDHAA' : isBilingual ? 'BIDHAA / ITEM' : 'ITEM DESCRIPTION'}</span>
                 <span>{isSwahili ? 'KIASI (TZS)' : isBilingual ? 'KIASI / AMOUNT' : 'AMOUNT (TZS)'}</span>
               </div>
-              {receipt.items.map((item, idx) => {
+              {sortedReceiptItems.map((item, idx) => {
                 const isItemVat = item.product?.isVatInclusive !== false;
                 return (
                   <div key={idx} className="space-y-0.5 border-b border-dotted border-black/30 pb-1 last:border-b-0">

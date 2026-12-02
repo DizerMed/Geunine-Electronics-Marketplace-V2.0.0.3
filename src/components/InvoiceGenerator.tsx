@@ -316,7 +316,14 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     docNo: invoiceNo,
   });
   documentBaseNameRef.current = documentBaseName;
-  const orderItems = useMemo(() => order.items || [], [order.items]);
+  const orderItems = useMemo(() => {
+    const raw = order.items || [];
+    return [...raw].sort((a, b) => {
+      const priceA = Number(a.price ?? a.product?.price ?? 0);
+      const priceB = Number(b.price ?? b.product?.price ?? 0);
+      return priceB - priceA;
+    });
+  }, [order.items]);
   const totalUnits = orderItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
   const orderDate = (() => {

@@ -36,10 +36,15 @@ import {
   Tag,
   Store,
   Zap,
-  Globe
+  Globe,
+  Truck
 } from 'lucide-react';
 import { customConfirm } from '../utils/dialog';
 import { OrbiPayAutoModal } from './OrbiPayAutoModal';
+import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
+
+const sortOrderItemsByPriceDesc = (items: OrderItem[] = []): OrderItem[] =>
+  [...items].sort((a, b) => Number(b.price ?? b.product?.price ?? 0) - Number(a.price ?? a.product?.price ?? 0));
 
 export interface POSOrdersManagerProps {
   orders: Order[];
@@ -128,6 +133,11 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
   const [editDiscount, setEditDiscount] = useState<number>(0);
   const [editCreatedAt, setEditCreatedAt] = useState('');
   const [editValidUntil, setEditValidUntil] = useState('');
+  const [editPaymentMethod, setEditPaymentMethod] = useState('');
+  const [editDeliveryNotes, setEditDeliveryNotes] = useState('');
+  const [editCourierName, setEditCourierName] = useState('');
+  const [editTrackingNumber, setEditTrackingNumber] = useState('');
+  const [editIncludeVat, setEditIncludeVat] = useState<boolean>(true);
 
   // Expanded card items toggle
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
@@ -300,7 +310,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
     const paid = Number(order.paidAmount ?? order.paid_amount ?? 0);
     const balance = Math.max(0, total - paid);
 
-    const itemsSummary = (order.items || []).map(i => `• ${i.quantity}x ${i.product?.name || 'Item'} - ${formatTZS((i.price || i.product?.price || 0) * i.quantity)}`).join('\n');
+    const itemsSummary = sortOrderItemsByPriceDesc(order.items || []).map(i => `• ${i.quantity}x ${i.product?.name || 'Item'} - ${formatTZS((i.price || i.product?.price || 0) * i.quantity)}`).join('\n');
 
     const message = `*HABARI KUTOKA ${storeSettings.storeName.toUpperCase()}*\n\n` +
       `Hati ya Malipo / Proforma Quotation: *${order.id}*\n` +
@@ -392,7 +402,22 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
       }
     })() : '';
     setEditCreatedAt(createdDate);
-    setEditValidUntil((order as any).validUntil || (order as any).quotationExpiryDate || '');
+    const rawValidUntil = (order as any).validUntil || (order as any).quotationExpiryDate || '';
+    const normalizedValidUntil = rawValidUntil ? (() => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(rawValidUntil))) return String(rawValidUntil);
+      try {
+        const d = new Date(rawValidUntil);
+        return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+      } catch {
+        return '';
+      }
+    })() : '';
+    setEditValidUntil(normalizedValidUntil);
+    setEditPaymentMethod(order.paymentMethod || order.payment_method || 'Cash');
+    setEditDeliveryNotes(order.deliveryNotes || (order as any).delivery_notes || '');
+    setEditCourierName(order.courierName || order.courier || '');
+    setEditTrackingNumber(order.trackingNumber || order.tracking_number || '');
+    setEditIncludeVat(order.includeVat !== false && (order.includeVat === true || Number(order.tax || 0) > 0 || Number(order.vatPercentage || 0) > 0));
   };
 
   // Helper functions for editing items within order
@@ -401,6 +426,15 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
     setEditItems(prev => {
       const next = [...prev];
       next[index] = { ...next[index], quantity: newQty };
+      return next;
+    });
+  };
+
+  const handleUpdateItemPrice = (index: number, newPrice: number) => {
+    const cleanPrice = Math.max(0, Number(newPrice) || 0);
+    setEditItems(prev => {
+      const next = [...prev];
+      next[index] = { ...next[index], price: cleanPrice };
       return next;
     });
   };
@@ -421,15 +455,18 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
       return;
     }
 
-    const calculatedSubtotal = editItems.reduce((acc, item) => {
-      const itemPrice = item.price || item.product?.price || 0;
-      return acc + (itemPrice * item.quantity);
-    }, 0);
+    const activeVatPct = Math.min(100, Math.max(0, Number(editingOrder.vatPercentage || storeSettings?.vatPercentage || 18)));
+    const taxResult = groupCartItemsByTaxStatus(editItems, {
+      vatPercentage: editIncludeVat ? activeVatPct : 0,
+      includeVat: editIncludeVat,
+      discount: Math.max(0, Number(editDiscount) || 0),
+      extraCosts: editingOrder.extraCosts || [],
+    });
 
-    const validDiscount = Math.min(calculatedSubtotal, Math.max(0, Number(editDiscount) || 0));
-    const finalSubtotal = Math.max(0, calculatedSubtotal - validDiscount);
-    const calculatedTax = editingOrder.includeVat ? Math.round(finalSubtotal * 0.18 / 1.18) : 0;
-    const finalTotal = finalSubtotal;
+    const validDiscount = Math.round(taxResult.taxableDiscount + taxResult.exemptDiscount);
+    const calculatedSubtotal = taxResult.netSubtotal;
+    const calculatedTax = taxResult.taxAmount;
+    const finalTotal = taxResult.grandTotal;
     const currentPaid = Number(editingOrder.paidAmount ?? 0);
     const newBalance = Math.max(0, finalTotal - currentPaid);
 
@@ -449,13 +486,22 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
       status: editStatus,
       items: editItems,
       discount: validDiscount,
+      includeVat: editIncludeVat,
+      vatPercentage: editIncludeVat ? activeVatPct : 0,
       subtotal: calculatedSubtotal,
       tax: calculatedTax,
       totalAmount: finalTotal,
       total_amount: finalTotal,
       outstandingBalance: newBalance,
       createdAt: editCreatedAt ? new Date(editCreatedAt).toISOString() : editingOrder.createdAt,
-      validUntil: editValidUntil,
+      validUntil: editValidUntil || undefined,
+      quotationExpiryDate: editValidUntil || undefined,
+      paymentMethod: editPaymentMethod.trim() || editingOrder.paymentMethod,
+      payment_method: editPaymentMethod.trim() || editingOrder.paymentMethod,
+      deliveryNotes: editDeliveryNotes.trim(),
+      courierName: editCourierName.trim() || undefined,
+      trackingNumber: editTrackingNumber.trim() || undefined,
+      tracking_number: editTrackingNumber.trim() || undefined,
       updatedAt: new Date().toISOString()
     };
 
@@ -1056,7 +1102,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                         <div className="col-span-2 text-right">Unit Price</div>
                         <div className="col-span-2 text-right">Total</div>
                       </div>
-                      {(order.items || []).map((item, idx) => {
+                      {sortOrderItemsByPriceDesc(order.items || []).map((item, idx) => {
                         const unitPrice = item.price || item.product?.price || 0;
                         const itemTotal = unitPrice * item.quantity;
                         return (
@@ -1291,6 +1337,21 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                   </div>
                   <p className="text-slate-400">Destination: {previewOrder.shippingAddress || 'In-Store POS'}</p>
                   <p className="text-slate-400">Cashier: {previewOrder.cashierName || activeCashierName}</p>
+                  {(previewOrder.courierName || previewOrder.trackingNumber) && (
+                    <p className="text-slate-400">
+                      Logistics: {[previewOrder.courierName, previewOrder.trackingNumber].filter(Boolean).join(' • ')}
+                    </p>
+                  )}
+                  {(previewOrder.validUntil || previewOrder.quotationExpiryDate) && (
+                    <p className="text-slate-400">
+                      Valid Until: <span className="font-semibold text-slate-300">{previewOrder.validUntil || previewOrder.quotationExpiryDate}</span>
+                    </p>
+                  )}
+                  {previewOrder.deliveryNotes && (
+                    <p className="text-indigo-400 text-[11px] bg-indigo-500/10 px-2 py-1 rounded">
+                      Delivery Note: {previewOrder.deliveryNotes}
+                    </p>
+                  )}
                   {previewOrder.notes && (
                     <p className="text-slate-500 italic mt-1 bg-white/5 p-1.5 rounded">"{previewOrder.notes}"</p>
                   )}
@@ -1307,7 +1368,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                     <div className="col-span-2 text-right">Unit Price</div>
                     <div className="col-span-2 text-right">Total</div>
                   </div>
-                  {(previewOrder.items || []).map((item, idx) => {
+                  {sortOrderItemsByPriceDesc(previewOrder.items || []).map((item, idx) => {
                     const price = item.price || item.product?.price || 0;
                     const lineTotal = price * item.quantity;
                     return (
@@ -1527,8 +1588,8 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
 
                 <div>
                   <label className="block text-slate-400 font-bold mb-1 flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-amber-500" />
-                    Valid Until / Expiry Date
+                    <Clock className="w-3.5 h-3.5 text-amber-500" />
+                    Valid Until (Quotation Expiry)
                   </label>
                   <input
                     type="date"
@@ -1537,12 +1598,89 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                     className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
                   />
                 </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1 flex items-center gap-1">
+                    <CreditCard className="w-3.5 h-3.5 text-purple-500" />
+                    Payment Method
+                  </label>
+                  <select
+                    value={editPaymentMethod}
+                    onChange={(e) => setEditPaymentMethod(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
+                  >
+                    {(() => {
+                      const defaultMethods = ['Cash', 'Mobile Money (M-Pesa / Airtel Money / Mixx by Yas)', 'Bank Transfer / CRDB / NMB', 'Orbi Pay', 'Loan / Credit', 'Cash on Delivery'];
+                      const configured = storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0
+                        ? storeSettings.paymentMethods.map(m => m.provider || m.type)
+                        : defaultMethods;
+                      const combined = Array.from(new Set([editPaymentMethod, ...configured].filter(Boolean)));
+                      return combined.map((pm, idx) => (
+                        <option key={idx} value={pm}>{pm}</option>
+                      ));
+                    })()}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Tax / VAT Setting</label>
+                  <label className={`flex items-center justify-between px-3 py-2 rounded-xl border cursor-pointer ${inputBg}`}>
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      Include VAT ({Math.min(100, Math.max(0, Number(editingOrder.vatPercentage || storeSettings?.vatPercentage || 18)))}%)
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={editIncludeVat}
+                      onChange={(e) => setEditIncludeVat(e.target.checked)}
+                      className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1 flex items-center gap-1">
+                    <Truck className="w-3.5 h-3.5 text-emerald-500" />
+                    Courier / Carrier Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editCourierName}
+                    onChange={(e) => setEditCourierName(e.target.value)}
+                    placeholder="e.g. Store Rider / DHL / Bus Parcel"
+                    className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 font-bold mb-1">Waybill / Tracking Number</label>
+                  <input
+                    type="text"
+                    value={editTrackingNumber}
+                    onChange={(e) => setEditTrackingNumber(e.target.value)}
+                    placeholder="e.g. TRK-TZ-102938"
+                    className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 font-bold mb-1 flex items-center gap-1">
+                    <Truck className="w-3.5 h-3.5 text-indigo-500" />
+                    Delivery Notes / Instructions
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeliveryNotes}
+                    onChange={(e) => setEditDeliveryNotes(e.target.value)}
+                    placeholder="e.g. Deliver to Kariakoo or Call upon arrival"
+                    className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
+                  />
+                </div>
               </div>
 
-              {/* Items List & Quantity Adjuster */}
+              {/* Items List & Quantity / Price Adjuster */}
               <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                 <div className="flex items-center justify-between">
-                  <label className="text-slate-400 font-bold">Quotation Items & Quantities</label>
+                  <label className="text-slate-400 font-bold">Quotation Items, Unit Prices & Quantities</label>
                   <button
                     type="button"
                     onClick={() => {
@@ -1558,12 +1696,21 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
 
                 <div className="border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
                   {editItems.map((item, idx) => {
-                    const price = item.price || item.product?.price || 0;
+                    const price = item.price ?? item.product?.price ?? 0;
                     return (
-                      <div key={idx} className="p-2.5 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-800/30">
-                        <div className="flex-1 min-w-0">
+                      <div key={idx} className="p-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 bg-slate-50/50 dark:bg-slate-800/30">
+                        <div className="flex-1 min-w-[140px]">
                           <p className="font-bold truncate text-slate-800 dark:text-slate-200">{item.product?.name || 'Product Item'}</p>
-                          <p className="text-[11px] text-slate-400">{formatTZS(price)} each</p>
+                          <div className="flex items-center gap-1.5 mt-1">
+                            <span className="text-[10px] text-slate-400 font-semibold">Unit TZS:</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={price}
+                              onChange={(e) => handleUpdateItemPrice(idx, Number(e.target.value))}
+                              className={`w-28 px-2 py-0.5 rounded-lg border text-[11px] font-bold focus:outline-none focus:ring-1 focus:ring-blue-500 ${inputBg}`}
+                            />
+                          </div>
                         </div>
 
                         {/* Qty Controls */}
@@ -1635,21 +1782,39 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
 
               {/* Dynamic Financial Recalculation Display */}
               {(() => {
-                const sub = editItems.reduce((acc, it) => acc + ((it.price || it.product?.price || 0) * it.quantity), 0);
-                const disc = Math.min(sub, Math.max(0, Number(editDiscount) || 0));
-                const tot = Math.max(0, sub - disc);
+                const activeVatPct = Math.min(100, Math.max(0, Number(editingOrder.vatPercentage || storeSettings?.vatPercentage || 18)));
+                const taxResult = groupCartItemsByTaxStatus(editItems, {
+                  vatPercentage: editIncludeVat ? activeVatPct : 0,
+                  includeVat: editIncludeVat,
+                  discount: Math.max(0, Number(editDiscount) || 0),
+                  extraCosts: editingOrder.extraCosts || [],
+                });
+                const disc = Math.round(taxResult.taxableDiscount + taxResult.exemptDiscount);
+                const tot = taxResult.grandTotal;
                 const paid = Number(editingOrder.paidAmount || 0);
                 const bal = Math.max(0, tot - paid);
                 return (
                   <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1">
                     <div className="flex justify-between text-slate-500">
-                      <span>Calculated Subtotal:</span>
-                      <span className="font-semibold">{formatTZS(sub)}</span>
+                      <span>{editIncludeVat && taxResult.taxAmount > 0 ? 'Net Subtotal (Excl. VAT):' : 'Calculated Subtotal:'}</span>
+                      <span className="font-semibold">{formatTZS(taxResult.netSubtotal)}</span>
                     </div>
+                    {editIncludeVat && taxResult.taxAmount > 0 && (
+                      <div className="flex justify-between text-blue-400">
+                        <span>VAT ({activeVatPct}% Included):</span>
+                        <span className="font-semibold">{formatTZS(taxResult.taxAmount)}</span>
+                      </div>
+                    )}
                     {disc > 0 && (
                       <div className="flex justify-between text-emerald-500">
                         <span>Discount:</span>
                         <span className="font-bold">-{formatTZS(disc)}</span>
+                      </div>
+                    )}
+                    {taxResult.extraCostsTotal > 0 && (
+                      <div className="flex justify-between text-slate-400">
+                        <span>Extra Services / Delivery:</span>
+                        <span className="font-semibold">+{formatTZS(taxResult.extraCostsTotal)}</span>
                       </div>
                     )}
                     <div className="flex justify-between font-black text-slate-900 dark:text-white pt-1 border-t border-slate-200 dark:border-slate-700">

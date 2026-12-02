@@ -225,15 +225,15 @@ export const OrbiPayAutoModal: React.FC<OrbiPayAutoModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-black text-base tracking-tight">Orbi Pay Auto-Complete</h3>
+                <h3 className="font-black text-base tracking-tight">Orbi Pay Online Gateway</h3>
                 {intent?.mode && (
                   <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-white/20 text-white tracking-wider">
-                    {intent.mode === 'live' ? 'LIVE GATEWAY' : 'INSTANT COUNTER'}
+                    {intent.mode === 'live' ? 'LIVE GATEWAY' : 'STANDBY'}
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-white/80">
-                {orderId ? `Settling Order #${orderId}` : 'Automated POS Checkout & Receipt'}
+                {orderId ? `Online Payment for Order #${orderId}` : 'Live QR & Wallet Payment Verification'}
               </p>
             </div>
           </div>
@@ -309,7 +309,11 @@ export const OrbiPayAutoModal: React.FC<OrbiPayAutoModalProps> = ({
 
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 text-amber-500 border border-amber-500/20 text-[11px] font-bold">
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>Listening for Orbi Pay auto-completion...</span>
+                  <span>
+                    {intent.mode === 'live'
+                      ? 'Waiting for Orbi Pay gateway / webhook confirmation...'
+                      : 'Gateway in standby — awaiting live Orbi Pay merchant credentials'}
+                  </span>
                 </div>
               </div>
 
@@ -362,23 +366,27 @@ export const OrbiPayAutoModal: React.FC<OrbiPayAutoModalProps> = ({
               </button>
 
               {intent ? (
-                <button
-                  type="button"
-                  disabled={isConfirming || isInitiating}
-                  onClick={handleConfirmAndAutoComplete}
-                  className="flex-1 py-2.5 px-4 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                >
-                  {isConfirming ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  <span>
-                    {intent.mode === 'live'
-                      ? 'Verify Orbi Pay & Auto-Complete'
-                      : 'Complete Orbi Pay Payment'}
-                  </span>
-                </button>
+                intent.mode === 'live' ? (
+                  <button
+                    type="button"
+                    disabled={isConfirming || isInitiating}
+                    onClick={handleConfirmAndAutoComplete}
+                    className="flex-1 py-2.5 px-4 rounded-xl text-xs font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    {isConfirming ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    <span>Verify Gateway Payment Status</span>
+                  </button>
+                ) : (
+                  <div className={`flex-1 py-2.5 px-3 rounded-xl text-[11px] font-semibold border text-center ${
+                    isDark ? 'border-amber-800/50 bg-amber-950/20 text-amber-300' : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}>
+                    Live Orbi Pay keys required for automatic confirmation
+                  </div>
+                )
               ) : (
                 <button
                   type="button"

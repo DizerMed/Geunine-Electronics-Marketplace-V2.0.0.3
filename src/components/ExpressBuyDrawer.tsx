@@ -35,6 +35,7 @@ import { formatTzPhone } from '../utils/phoneFormat';
 import { QRCodeSVG } from 'qrcode.react';
 import { InvoicePrintModal } from './InvoicePrintModal';
 import { DiscountCountdown } from './DiscountCountdown';
+import { OrbiPayAutoModal } from './OrbiPayAutoModal';
 
 interface ExpressBuyDrawerProps {
   product: Product | null;
@@ -70,6 +71,19 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
   const [copiedAccountNo, setCopiedAccountNo] = useState(false);
   const [showFullInvoiceModal, setShowFullInvoiceModal] = useState(false);
+  const [orbiGatewayLive, setOrbiGatewayLive] = useState(false);
+  const [orbiPaymentOrder, setOrbiPaymentOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    fetch('/api/payments/orbi-pay/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.isLive === 'boolean') {
+          setOrbiGatewayLive(data.isLive);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Pre-fill user data if logged in
   useEffect(() => {
@@ -180,6 +194,9 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
       const result = await createOrder(newOrderPayload);
       triggerHaptic('success');
       setCompletedOrder(result);
+      if ((paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
+        setOrbiPaymentOrder(result);
+      }
     } catch (err: any) {
       console.error('Express buy error:', err);
       setErrorMessage(err?.message || 'Failed to submit express order. Please try again.');
@@ -380,8 +397,12 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                         </div>
                         <div className="flex justify-between items-center pt-0.5 border-t border-slate-200">
                           <span className="text-slate-600 font-semibold">STATUS:</span>
-                          <span className="bg-amber-100 text-amber-900 text-[9px] font-extrabold px-1.5 py-0.5 rounded border border-amber-300">
-                            Payment Pending Verification
+                          <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border ${
+                            completedOrder.paymentStatus === 'Paid'
+                              ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                              : 'bg-amber-100 text-amber-900 border-amber-300'
+                          }`}>
+                            {completedOrder.paymentStatus === 'Paid' ? 'Paid & Verified Online' : 'Payment Pending Verification'}
                           </span>
                         </div>
                       </div>
@@ -797,7 +818,8 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
 
                           const p = (pm.provider + ' ' + pm.type + ' ' + (pm.id || '')).toLowerCase();
                           const isOrbi = p.includes('orbi');
-                          const isDisabled = !pm.isActive || isOrbi;
+                          const canUseOrbi = isOrbi && orbiGatewayLive && (pm.isActive || pm.id === 'orbi-pay-upcoming' || pm.id === '4');
+                          const isDisabled = isOrbi ? !canUseOrbi : !pm.isActive;
                           const isSelected = !isDisabled && paymentMethod === pm.provider;
                           
                           return (
@@ -829,10 +851,16 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                                   ● {pm.type}
                                 </span>
                                 {isOrbi ? (
-                                  <span className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1 shrink-0">
-                                    <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
-                                    Coming Soon
-                                  </span>
+                                  canUseOrbi ? (
+                                    <span className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm shrink-0">
+                                      Instant QR
+                                    </span>
+                                  ) : (
+                                    <span className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1 shrink-0">
+                                      <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
+                                      Coming Soon
+                                    </span>
+                                  )
                                 ) : !pm.isActive ? (
                                   <span className="bg-red-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm shrink-0">
                                     Maintenance
@@ -842,7 +870,7 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                               <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200 mt-1 line-clamp-1">{pm.provider}</span>
                               {isOrbi ? (
                                 <span className="text-[9px] text-purple-600 dark:text-purple-400 font-semibold leading-tight mt-0.5">
-                                  Under Launch • Coming Soon
+                                  {canUseOrbi ? 'Live QR & Wallet Gateway' : 'Under Launch • Coming Soon'}
                                 </span>
                               ) : !pm.isActive ? (
                                 <span className="text-[9px] text-amber-600 dark:text-amber-400 font-medium leading-tight mt-0.5">
@@ -929,6 +957,44 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
           storeSettings={storeSettings}
           defaultDocType="proforma"
           isClientView={true}
+        />
+      )}
+
+      {/* Live Online Orbi Pay Gateway Modal */}
+      {orbiPaymentOrder && (
+        <OrbiPayAutoModal
+          isOpen={Boolean(orbiPaymentOrder)}
+          onClose={() => setOrbiPaymentOrder(null)}
+          amount={Number(orbiPaymentOrder.totalAmount || 0)}
+          orderId={orbiPaymentOrder.id}
+          customerName={orbiPaymentOrder.customerName}
+          customerPhone={orbiPaymentOrder.customerPhone || orbiPaymentOrder.phone}
+          cashierName="Express Online Checkout"
+          items={orbiPaymentOrder.items || []}
+          receiptDraft={{
+            orderId: orbiPaymentOrder.id,
+            skipStockDeduction: true,
+            items: orbiPaymentOrder.items || [],
+            subtotal: Number(orbiPaymentOrder.subtotal || orbiPaymentOrder.totalAmount || 0),
+            tax: Number(orbiPaymentOrder.tax || 0),
+            discount: Number(orbiPaymentOrder.discount || 0),
+            total: Number(orbiPaymentOrder.totalAmount || 0),
+            customerName: orbiPaymentOrder.customerName,
+            customerPhone: orbiPaymentOrder.customerPhone || orbiPaymentOrder.phone || '',
+            customerEmail: orbiPaymentOrder.customerEmail || '',
+            includeVat: orbiPaymentOrder.includeVat === true,
+            vatPercentage: orbiPaymentOrder.vatPercentage ?? 0,
+          }}
+          formatTZS={formatTZS}
+          isDark={isDark}
+          onAutoCompleted={({ order: updatedOrd }) => {
+            setOrbiPaymentOrder(null);
+            if (updatedOrd) {
+              setCompletedOrder(updatedOrd);
+            } else {
+              setCompletedOrder((prev) => prev ? { ...prev, paymentStatus: 'Paid', status: 'Completed' } : prev);
+            }
+          }}
         />
       )}
     </AnimatePresence>

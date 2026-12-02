@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   ShieldCheck, CheckCircle2, QrCode, FileText, Printer, Download, 
-  Share2, Store, Phone, Calendar, ArrowLeft, RefreshCw, X, Award, Check, Copy, AlertCircle, Truck
+  Share2, Store, Phone, Calendar, ArrowLeft, RefreshCw, X, Award, Check, Copy, AlertCircle, Truck, CreditCard
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { toCanvas } from 'html-to-image';
 import { formatTZS, formatToGMT3, StoreSettings, BRAND_LOGO_URL, Order } from '../types';
 import { parseInvoiceQueryParams, fetchOnlineInvoiceVerification, buildInvoiceVerificationUrl } from '../services/receiptQrService';
 import { InvoiceGenerator } from './InvoiceGenerator';
+import { OrbiPayAutoModal } from './OrbiPayAutoModal';
 import { buildDocumentBaseName, withTemporaryPrintTitle } from '../utils/docFilename';
 
 export interface InvoiceVerificationModalProps {
@@ -34,8 +35,11 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
   const [activeDocType, setActiveDocType] = useState<'tax' | 'proforma' | 'delivery'>('tax');
   const [copiedLink, setCopiedLink] = useState(false);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [orbiGatewayLive, setOrbiGatewayLive] = useState(false);
+  const [isOrbiPayModalOpen, setIsOrbiPayModalOpen] = useState(false);
 
   const queryParams = parseInvoiceQueryParams();
+  const wantsToPayOnline = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('pay') === '1';
   const activeOrderNo = propOrderNo || queryParams.orderNo || '';
   const activeInvoiceNo = propInvoiceNo || queryParams.invoiceNo || activeOrderNo || 'INV-0000';
   const initialDocType = propDocType || queryParams.docType || 'tax';
@@ -45,6 +49,24 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
       setActiveDocType(initialDocType);
     }
   }, [initialDocType]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let mounted = true;
+    fetch('/api/payments/orbi-pay/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (mounted && data) {
+          setOrbiGatewayLive(Boolean(data.isLive));
+        }
+      })
+      .catch(() => {
+        // Ignore network errors; stays in standby mode
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -123,6 +145,16 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
       : {})
   };
   const isVerified = verificationResult?.isVerified !== false;
+  const totalAmountNum = Number(orderData?.totalAmount || (orderData as any)?.total_amount || 0);
+  const paidAmountNum = Number(orderData?.paidAmount ?? (orderData as any)?.paid_amount ?? 0);
+  const outstandingAmount = Math.max(0, totalAmountNum - paidAmountNum);
+  const isUnpaidInvoice = Boolean(
+    orderData &&
+    activeDocType !== 'delivery' &&
+    (orderData.paymentStatus || '').toLowerCase() !== 'paid' &&
+    (orderData.status || '').toLowerCase() !== 'cancelled' &&
+    outstandingAmount > 0
+  );
 
   const handleCopyLink = () => {
     if (typeof window !== 'undefined') {
@@ -299,11 +331,35 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
           ) : orderData ? (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {/* Online Verification Guarantee Notice */}
-              <div className="no-print bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2 text-center text-xs font-semibold text-emerald-400 flex items-center justify-center gap-2 shrink-0">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-                <span>
-                  Authentic Electronic Document Verified • Registered in Genuine Electronics Store Fiscal Database • {store?.storeName || 'Genuine Electronics Ltd'}
-                </span>
+              <div className="no-print bg-emerald-500/10 border-b border-emerald-500/20 px-4 py-2 text-center text-xs font-semibold text-emerald-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center justify-center gap-2 mx-auto sm:mx-0">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span>
+                    Authentic Electronic Document Verified • {store?.storeName || 'Genuine Electronics Ltd'}
+                  </span>
+                </div>
+
+                {isUnpaidInvoice && (
+                  orbiGatewayLive ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsOrbiPayModalOpen(true)}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-black text-white shadow-md flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer mx-auto sm:mx-0 ${
+                        wantsToPayOnline
+                          ? 'bg-gradient-to-r from-indigo-500 to-blue-500 ring-2 ring-indigo-400/60 animate-pulse'
+                          : 'bg-indigo-600 hover:bg-indigo-500'
+                      }`}
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Pay Online via Orbi Pay ({formatTZS(outstandingAmount)})</span>
+                    </button>
+                  ) : (
+                    <span className="px-3 py-1 rounded-xl text-[11px] font-bold bg-slate-800/90 text-slate-300 border border-slate-700 flex items-center gap-1.5 mx-auto sm:mx-0">
+                      <QrCode className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Online Payment (Orbi Pay Coming Soon)</span>
+                    </span>
+                  )
+                )}
               </div>
 
               {/* Embedded Authentic Invoice Generator */}
@@ -343,6 +399,55 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
           )}
         </div>
       </div>
+
+      {/* Live Online Orbi Pay Gateway Modal */}
+      {isOrbiPayModalOpen && orderData && (
+        <OrbiPayAutoModal
+          isOpen={isOrbiPayModalOpen}
+          onClose={() => setIsOrbiPayModalOpen(false)}
+          amount={outstandingAmount}
+          orderId={orderData.id}
+          customerName={orderData.customerName}
+          customerPhone={orderData.customerPhone || (orderData as any).phone}
+          cashierName="Online Invoice Payment"
+          items={orderData.items || []}
+          receiptDraft={{
+            orderId: orderData.id,
+            skipStockDeduction: true,
+            items: orderData.items || [],
+            subtotal: Number(orderData.subtotal || totalAmountNum),
+            tax: Number(orderData.tax || 0),
+            discount: Number(orderData.discount || 0),
+            total: totalAmountNum,
+            customerName: orderData.customerName,
+            customerPhone: orderData.customerPhone || (orderData as any).phone || '',
+            customerEmail: orderData.customerEmail || '',
+            includeVat: orderData.includeVat === true,
+            vatPercentage: orderData.vatPercentage ?? 0,
+          }}
+          formatTZS={formatTZS}
+          isDark={true}
+          onAutoCompleted={({ order: updatedOrd }) => {
+            setIsOrbiPayModalOpen(false);
+            setVerificationResult((prev: any) =>
+              prev
+                ? {
+                    ...prev,
+                    docType: 'tax',
+                    order: updatedOrd || {
+                      ...orderData,
+                      paymentStatus: 'Paid',
+                      paidAmount: totalAmountNum,
+                      status: 'Completed',
+                      paymentMethod: 'Orbi Pay (Online)',
+                    },
+                  }
+                : prev
+            );
+            setActiveDocType('tax');
+          }}
+        />
+      )}
     </div>
   );
 };

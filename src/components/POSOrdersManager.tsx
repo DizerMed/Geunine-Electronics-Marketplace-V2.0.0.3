@@ -35,13 +35,13 @@ import {
   History,
   Tag,
   Store,
-  Zap,
   Globe,
-  Truck
+  Truck,
+  Link2
 } from 'lucide-react';
 import { customConfirm } from '../utils/dialog';
-import { OrbiPayAutoModal } from './OrbiPayAutoModal';
 import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
+import { buildInvoiceVerificationUrl } from '../services/receiptQrService';
 
 const sortOrderItemsByPriceDesc = (items: OrderItem[] = []): OrderItem[] =>
   [...items].sort((a, b) => Number(b.price ?? b.product?.price ?? 0) - Number(a.price ?? a.product?.price ?? 0));
@@ -54,7 +54,6 @@ export interface POSOrdersManagerProps {
   onOpenReceipt: (tx: POSTransaction) => void;
   onLoadOrderIntoPosCart: (order: Order) => void;
   onTransferToPos?: (order: Order) => Promise<void> | void;
-  onOrbiAutoCompleted?: (payload: { intent: any; order?: Order | null; posTransaction?: POSTransaction | null }) => void;
   onCompletePayment: (order: Order, tenderDetails: { method: string; tenderedAmount: number; changeAmount: number; notes?: string; orderReference?: string }) => Promise<void> | void;
   onUpdateOrder: (order: Order) => Promise<void> | void;
   onCancelOrder: (orderId: string, reason?: string) => Promise<void> | void;
@@ -83,7 +82,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
   onOpenReceipt,
   onLoadOrderIntoPosCart,
   onTransferToPos,
-  onOrbiAutoCompleted,
   onCompletePayment,
   onUpdateOrder,
   onCancelOrder,
@@ -110,7 +108,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
 
   // Interactive Modals State
   const [selectedOrderForPayment, setSelectedOrderForPayment] = useState<Order | null>(null);
-  const [orbiPayOrder, setOrbiPayOrder] = useState<Order | null>(null);
   const [paymentTenderMethod, setPaymentTenderMethod] = useState<string>('Cash');
   const [paymentTenderAmount, setPaymentTenderAmount] = useState<string>('');
   const [paymentReference, setPaymentReference] = useState<string>('');
@@ -327,6 +324,27 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
     window.open(url, '_blank');
   };
 
+  // Copy Customer Online Payment Link for a Quotation / Unpaid Order
+  const handleCopyPayLink = async (order: Order) => {
+    const total = Number(order.totalAmount || order.total_amount || 0);
+    const cleanOrderNo = (order.id || '').replace(/^#/, '');
+    const proformaNo = `PRO-${cleanOrderNo}`;
+    const baseUrl = buildInvoiceVerificationUrl({
+      orderNo: cleanOrderNo,
+      invoiceNo: proformaNo,
+      docType: 'proforma',
+      totalAmount: total,
+      customerName: order.customerName,
+    });
+    const payUrl = `${baseUrl}&pay=1`;
+    try {
+      await navigator.clipboard.writeText(payUrl);
+      showAlert('Payment Link Copied', `Online Orbi Pay quotation link for ${order.id} copied to clipboard.`, 'success');
+    } catch {
+      showAlert('Payment Link Ready', `Share this online payment link with the customer: ${payUrl}`, 'info');
+    }
+  };
+
   // Open Payment Modal for an order
   const handleOpenPaymentModal = (order: Order) => {
     setSelectedOrderForPayment(order);
@@ -342,12 +360,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
   // Execute complete payment
   const handleExecutePayment = async () => {
     if (!selectedOrderForPayment) return;
-    if (paymentTenderMethod.toLowerCase().includes('orbi')) {
-      const targetOrder = selectedOrderForPayment;
-      setSelectedOrderForPayment(null);
-      setOrbiPayOrder(targetOrder);
-      return;
-    }
 
     const total = Number(selectedOrderForPayment.totalAmount || selectedOrderForPayment.total_amount || 0);
     const paidSoFar = Number(selectedOrderForPayment.paidAmount ?? selectedOrderForPayment.paid_amount ?? 0);
@@ -1040,6 +1052,19 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                         <Send className="w-3.5 h-3.5" />
                       </button>
 
+                      {/* Copy Online Orbi Pay Link for Unpaid Quotations/Orders */}
+                      {!isFullyPaid && (order.status || '').toLowerCase() !== 'cancelled' && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPayLink(order)}
+                          className="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-indigo-500/10 hover:bg-indigo-600 text-indigo-600 dark:text-indigo-400 hover:text-white border border-indigo-500/25 flex items-center gap-1 transition-all active:scale-95 cursor-pointer"
+                          title="Copy customer online Orbi Pay link for this quotation"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Pay Link</span>
+                        </button>
+                      )}
+
                       {/* Transfer Web Order to Offline POS */}
                       {!isPosOrder && !isTransferred && onTransferToPos && !isFullyPaid && (order.status || '').toLowerCase() !== 'cancelled' && (
                         <button
@@ -1063,19 +1088,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                         >
                           <ShoppingCart className="w-3.5 h-3.5" />
                           <span>Continue in POS</span>
-                        </button>
-                      )}
-
-                      {/* Orbi Pay Auto-Complete Button */}
-                      {!isFullyPaid && (order.status || '').toLowerCase() !== 'cancelled' && (
-                        <button
-                          type="button"
-                          onClick={() => setOrbiPayOrder(order)}
-                          className="px-3 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-md flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
-                          title="Pay & Auto-Complete Order via Orbi Pay"
-                        >
-                          <Zap className="w-3.5 h-3.5 text-amber-300" />
-                          <span>Orbi Pay Auto</span>
                         </button>
                       )}
 
@@ -1183,7 +1195,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 {[
                   'Cash',
-                  'Orbi Pay (Auto-Complete)',
                   'M-Pesa / Vodacom',
                   'Airtel Money',
                   'Mixx by Yas (Tigo)',
@@ -1196,9 +1207,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                     onClick={() => setPaymentTenderMethod(method)}
                     className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all text-left truncate ${
                       paymentTenderMethod === method
-                        ? method.includes('Orbi')
-                          ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
-                          : 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
+                        ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
                         : isDark ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -1848,32 +1857,6 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
             </div>
           </div>
         </div>
-      )}
-
-      {/* Orbi Pay Auto-Complete Modal for Pending / Transferred Online Orders */}
-      {orbiPayOrder && (
-        <OrbiPayAutoModal
-          isOpen={Boolean(orbiPayOrder)}
-          onClose={() => setOrbiPayOrder(null)}
-          amount={Math.max(0, Number(orbiPayOrder.totalAmount || orbiPayOrder.total_amount || 0) - Number(orbiPayOrder.paidAmount ?? orbiPayOrder.paid_amount ?? 0))}
-          orderId={orbiPayOrder.id}
-          customerName={orbiPayOrder.customerName || orbiPayOrder.customer_name || 'Walk-in Customer'}
-          customerPhone={orbiPayOrder.customerPhone || orbiPayOrder.customer_phone || orbiPayOrder.phone || ''}
-          cashierName={activeCashierName}
-          items={orbiPayOrder.items || []}
-          formatTZS={formatTZS}
-          isDark={isDark}
-          onAutoCompleted={({ intent, order: updatedOrd, posTransaction }) => {
-            const ordId = orbiPayOrder.id;
-            setOrbiPayOrder(null);
-            if (previewOrder?.id === ordId) setPreviewOrder(null);
-            if (onOrbiAutoCompleted) {
-              onOrbiAutoCompleted({ intent, order: updatedOrd || orbiPayOrder, posTransaction });
-            } else if (posTransaction) {
-              onOpenReceipt(posTransaction);
-            }
-          }}
-        />
       )}
     </div>
   );

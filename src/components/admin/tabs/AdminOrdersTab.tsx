@@ -734,7 +734,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                                       type="button"
                                       onClick={() => onTransferToPos(o)}
                                       className="px-2 py-1 rounded-lg bg-indigo-600/10 hover:bg-indigo-600 text-indigo-600 dark:text-indigo-400 hover:text-white border border-indigo-500/25 font-bold text-[11px] transition-colors flex items-center gap-1 shadow-sm whitespace-nowrap"
-                                      title="Transfer this Online Order to Offline POS Register / Orbi Pay"
+                                      title="Transfer this Online Order to Offline POS Register"
                                     >
                                       <Store className="w-3 h-3" />
                                       <span>To POS</span>

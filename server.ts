@@ -3560,7 +3560,7 @@ function preparePayloadForSupabase(sqlTable: string, item: any): any {
   }
 
   // Ensure jsonb fields (items, loanRepayments, loan_repayments, specs, etc.) are native JS arrays/objects for Supabase jsonb
-  const jsonbProps = ['items', 'extraCosts', 'extra_costs', 'loanRepayments', 'loan_repayments', 'specs', 'trackingTimeline', 'tracking_timeline', 'permissions', 'categoryIds', 'productIds'];
+  const jsonbProps = ['items', 'extraCosts', 'extra_costs', 'loanRepayments', 'loan_repayments', 'specs', 'trackingTimeline', 'tracking_timeline', 'permissions', 'categoryIds', 'productIds', 'receiptDraft', 'receipt_draft'];
   for (const prop of jsonbProps) {
     if (payload[prop] !== undefined && payload[prop] !== null) {
       if (typeof payload[prop] === 'string') {
@@ -6709,6 +6709,45 @@ function getSafeOrbiIntentView(intent: any) {
   };
 }
 
+async function getOrbiPaymentIntent(paymentRef: string): Promise<any | null> {
+  if (!memoryStore['orbi_payments']) memoryStore['orbi_payments'] = {};
+  if (memoryStore['orbi_payments'][paymentRef]) {
+    return memoryStore['orbi_payments'][paymentRef];
+  }
+  const supabase = getSupabaseAdmin();
+  if (supabase && isSupabaseAvailable()) {
+    try {
+      const { data } = await supabase.from('orbi_payments').select('*').eq('id', paymentRef).maybeSingle();
+      if (data) {
+        const normalized = normalizeFromSupabase('orbi_payments', data);
+        if (typeof normalized.receiptDraft === 'string') {
+          try { normalized.receiptDraft = JSON.parse(normalized.receiptDraft); } catch (_) {}
+        }
+        memoryStore['orbi_payments'][paymentRef] = normalized;
+        return normalized;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function persistOrbiPaymentIntent(intent: any): Promise<void> {
+  if (!intent?.paymentRef) return;
+  if (!memoryStore['orbi_payments']) memoryStore['orbi_payments'] = {};
+  memoryStore['orbi_payments'][intent.paymentRef] = intent;
+  saveDiskDb(true);
+  const supabase = getSupabaseAdmin();
+  if (supabase && isSupabaseAvailable()) {
+    try {
+      await safeSupabaseUpsert(supabase, 'orbi_payments', {
+        ...intent,
+        id: intent.paymentRef,
+        updatedAt: new Date().toISOString(),
+      });
+    } catch (_) {}
+  }
+}
+
 async function autoCompleteOrbiPayment(
   paymentRef: string,
   gatewayDetails?: { gatewayTransactionId?: string; verifiedVia?: string }
@@ -6718,8 +6757,7 @@ async function autoCompleteOrbiPayment(
   order: any | null;
   posTransaction: any | null;
 }> {
-  if (!memoryStore['orbi_payments']) memoryStore['orbi_payments'] = {};
-  const intent = memoryStore['orbi_payments'][paymentRef];
+  const intent = await getOrbiPaymentIntent(paymentRef);
   if (!intent) {
     throw new Error(`Orbi Pay intent "${paymentRef}" not found.`);
   }
@@ -6961,8 +6999,7 @@ async function autoCompleteOrbiPayment(
   }
 
   intent.posTransactionId = finalTx?.id || intent.posTransactionId;
-  memoryStore['orbi_payments'][paymentRef] = intent;
-  saveDiskDb(true);
+  await persistOrbiPaymentIntent(intent);
 
   broadcastEvent({
     type: 'ORBI_PAYMENT_COMPLETED',
@@ -6980,6 +7017,14 @@ async function autoCompleteOrbiPayment(
     posTransaction: finalTx
   };
 }
+
+app.get('/api/payments/orbi-pay/config', (_req, res) => {
+  const cfg = getOrbiPayConfig();
+  return res.json({
+    isLive: cfg.isLive,
+    merchantId: cfg.merchantId,
+  });
+});
 
 app.post('/api/payments/orbi-pay/initiate', async (req, res) => {
   try {
@@ -7053,9 +7098,7 @@ app.post('/api/payments/orbi-pay/initiate', async (req, res) => {
       createdAt: now
     };
 
-    if (!memoryStore['orbi_payments']) memoryStore['orbi_payments'] = {};
-    memoryStore['orbi_payments'][paymentRef] = intent;
-    saveDiskDb(true);
+    await persistOrbiPaymentIntent(intent);
 
     return res.json({ success: true, intent: getSafeOrbiIntentView(intent) });
   } catch (err: any) {
@@ -7071,7 +7114,7 @@ app.get('/api/payments/orbi-pay/status/:paymentRef', async (req, res) => {
       return res.status(400).json({ error: 'Invalid payment reference format.' });
     }
 
-    const intent = memoryStore['orbi_payments']?.[paymentRef];
+    const intent = await getOrbiPaymentIntent(paymentRef);
     if (!intent) {
       return res.status(404).json({ error: 'Orbi Pay payment intent not found.' });
     }
@@ -7099,7 +7142,7 @@ app.get('/api/payments/orbi-pay/status/:paymentRef', async (req, res) => {
             });
           } else if (gwStatus === 'FAILED' || gwStatus === 'EXPIRED') {
             intent.status = gwStatus;
-            saveDiskDb();
+            await persistOrbiPaymentIntent(intent);
           }
         }
       } catch (err: any) {
@@ -7132,45 +7175,36 @@ app.post('/api/payments/orbi-pay/confirm', async (req, res) => {
       return res.status(400).json({ error: 'Invalid payment reference.' });
     }
 
-    const intent = memoryStore['orbi_payments']?.[paymentRef];
+    const intent = await getOrbiPaymentIntent(paymentRef);
     if (!intent) {
       return res.status(404).json({ error: 'Orbi Pay payment intent not found.' });
     }
 
     const cfg = getOrbiPayConfig();
-    if (intent.mode === 'live' && cfg.isLive) {
-      const verifyEndpoint = new URL(`/v1/payments/${encodeURIComponent(paymentRef)}`, cfg.baseUrl).toString();
-      const gatewayRes = await fetch(verifyEndpoint, {
-        headers: { 'Authorization': `Bearer ${cfg.apiKey}` }
-      });
-      if (!gatewayRes.ok) {
-        return res.status(502).json({ error: 'Unable to verify payment status with Orbi Pay gateway.' });
-      }
-      const gatewayJson: any = await gatewayRes.json();
-      const gwStatus = String(gatewayJson.status || '').toUpperCase();
-      if (gwStatus !== 'PAID' && gwStatus !== 'COMPLETED' && gwStatus !== 'SUCCESS') {
-        return res.status(409).json({
-          error: `Orbi Pay gateway reports payment is still ${gwStatus || 'PENDING'}. Wait for customer confirmation.`
-        });
-      }
-      const completed = await autoCompleteOrbiPayment(paymentRef, {
-        gatewayTransactionId: gatewayJson.transactionId || gatewayJson.id,
-        verifiedVia: 'orbi_live_verify'
-      });
-      return res.json({
-        success: true,
-        alreadyCompleted: completed.alreadyCompleted,
-        intent: getSafeOrbiIntentView(completed.intent),
-        order: completed.order,
-        posTransaction: completed.posTransaction
+    if (intent.mode !== 'live' || !cfg.isLive) {
+      return res.status(503).json({
+        error: 'Orbi Pay live gateway is not configured yet. Payments can only be confirmed automatically via live Orbi Pay gateway verification or signed webhook.'
       });
     }
 
-    const completed = await autoCompleteOrbiPayment(paymentRef, {
-      gatewayTransactionId: req.body?.gatewayTransactionId ? String(req.body.gatewayTransactionId).trim() : undefined,
-      verifiedVia: 'orbi_sandbox_auto_complete'
+    const verifyEndpoint = new URL(`/v1/payments/${encodeURIComponent(paymentRef)}`, cfg.baseUrl).toString();
+    const gatewayRes = await fetch(verifyEndpoint, {
+      headers: { 'Authorization': `Bearer ${cfg.apiKey}` }
     });
-
+    if (!gatewayRes.ok) {
+      return res.status(502).json({ error: 'Unable to verify payment status with Orbi Pay gateway.' });
+    }
+    const gatewayJson: any = await gatewayRes.json();
+    const gwStatus = String(gatewayJson.status || '').toUpperCase();
+    if (gwStatus !== 'PAID' && gwStatus !== 'COMPLETED' && gwStatus !== 'SUCCESS') {
+      return res.status(409).json({
+        error: `Orbi Pay gateway reports payment is still ${gwStatus || 'PENDING'}. Wait for customer confirmation.`
+      });
+    }
+    const completed = await autoCompleteOrbiPayment(paymentRef, {
+      gatewayTransactionId: gatewayJson.transactionId || gatewayJson.id,
+      verifiedVia: 'orbi_live_verify'
+    });
     return res.json({
       success: true,
       alreadyCompleted: completed.alreadyCompleted,
@@ -7189,29 +7223,30 @@ app.post('/api/payments/orbi-pay/webhook', async (req, res) => {
     const cfg = getOrbiPayConfig();
     const signatureHeader = String(req.headers['x-orbi-signature'] || '').trim();
 
-    if (cfg.webhookSecret) {
-      if (!signatureHeader) {
-        return res.status(401).json({ error: 'Missing Orbi Pay webhook signature.' });
-      }
-      const expected = crypto
-        .createHmac('sha256', cfg.webhookSecret)
-        .update(JSON.stringify(req.body || {}))
-        .digest('hex');
+    if (!cfg.webhookSecret) {
+      return res.status(503).json({ error: 'ORBI_PAY_WEBHOOK_SECRET is not configured for webhook verification.' });
+    }
 
-      const sigBuf = Buffer.from(signatureHeader);
-      const expBuf = Buffer.from(expected);
-      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-        return res.status(401).json({ error: 'Invalid Orbi Pay webhook signature.' });
-      }
-    } else if (cfg.isLive) {
-      return res.status(503).json({ error: 'ORBI_PAY_WEBHOOK_SECRET is not configured for live webhook verification.' });
+    if (!signatureHeader) {
+      return res.status(401).json({ error: 'Missing Orbi Pay webhook signature.' });
+    }
+    const expected = crypto
+      .createHmac('sha256', cfg.webhookSecret)
+      .update(JSON.stringify(req.body || {}))
+      .digest('hex');
+
+    const sigBuf = Buffer.from(signatureHeader);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return res.status(401).json({ error: 'Invalid Orbi Pay webhook signature.' });
     }
 
     const paymentRef = String(req.body?.paymentRef || req.body?.reference || '').trim();
     const status = String(req.body?.status || '').toUpperCase();
     const eventType = String(req.body?.event || '').toLowerCase();
 
-    if (!paymentRef || !memoryStore['orbi_payments']?.[paymentRef]) {
+    const webhookIntent = paymentRef ? await getOrbiPaymentIntent(paymentRef) : null;
+    if (!paymentRef || !webhookIntent) {
       return res.status(404).json({ error: 'Unknown payment reference.' });
     }
 
@@ -7229,8 +7264,8 @@ app.post('/api/payments/orbi-pay/webhook', async (req, res) => {
     }
 
     if (status === 'FAILED' || status === 'EXPIRED') {
-      memoryStore['orbi_payments'][paymentRef].status = status;
-      saveDiskDb();
+      webhookIntent.status = status;
+      await persistOrbiPaymentIntent(webhookIntent);
       return res.json({ success: true, status });
     }
 

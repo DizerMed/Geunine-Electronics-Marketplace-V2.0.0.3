@@ -22,6 +22,7 @@ import { DiscountCountdown } from './DiscountCountdown';
 import { SpecificationSidebar, ActiveFilterBar, FilterState, INITIAL_FILTER_STATE } from './SpecificationSidebar';
 import { customAlert, customConfirm } from '../utils/dialog';
 import { getCartRecommendations } from '../utils/productRecommendations';
+import { OrbiPayAutoModal } from './OrbiPayAutoModal';
 import { 
   trackPageView, 
   trackProductView, 
@@ -284,6 +285,19 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
   const [paymentMethod, setPaymentMethod] = useState('Mobile Money');
   const [mobileMoneyNumber, setMobileMoneyNumber] = useState(profile?.phone || '');
   const [orbiPayId, setOrbiPayId] = useState('');
+  const [orbiGatewayLive, setOrbiGatewayLive] = useState(false);
+  const [orbiCheckoutOrder, setOrbiCheckoutOrder] = useState<Order | null>(null);
+
+  useEffect(() => {
+    fetch('/api/payments/orbi-pay/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.isLive === 'boolean') {
+          setOrbiGatewayLive(data.isLive);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [isDealsView, setIsDealsView] = useState(false);
   const [dealFilter, setDealFilter] = useState<string | null>(null);
@@ -1195,6 +1209,9 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
     setOrderSuccess(newOrder);
     setIsCheckoutOpen(false);
     setIsCartOpen(false);
+    if ((paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
+      setOrbiCheckoutOrder(newOrder);
+    }
   };
 
   return (
@@ -3241,8 +3258,8 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                         return configured.map((pm) => {
                           const p = (pm.provider + ' ' + pm.type + ' ' + (pm.id || '')).toLowerCase();
                           const isOrbi = p.includes('orbi');
-                          // Orbi Pay is currently under launch / not ready yet, so disabled with Coming Soon badge
-                          const isDisabled = !pm.isActive || isOrbi;
+                          const canUseOrbi = isOrbi && orbiGatewayLive && (pm.isActive || pm.id === 'orbi-pay-upcoming');
+                          const isDisabled = isOrbi ? !canUseOrbi : !pm.isActive;
                           const isSelected = !isDisabled && (paymentMethod === pm.provider || paymentMethod === pm.type);
                           
                           let IconComponent = Smartphone;
@@ -3251,7 +3268,9 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                           else if (p.includes('cash')) IconComponent = Wallet;
 
                           const subtext = isOrbi
-                            ? (pm.instructions || 'Next-Gen Instant Escrow Gateway by Orbi Fintech • Launching Soon')
+                            ? (canUseOrbi
+                                ? 'Instant QR & Wallet Gateway • Verified Automatically Online'
+                                : (pm.instructions || 'Next-Gen Instant Escrow Gateway by Orbi Fintech • Launching Soon'))
                             : !pm.isActive
                             ? (pm.instructions || 'Channel temporarily undergoing scheduled maintenance')
                             : pm.instructions || (pm.accountNumber !== 'N/A' ? `${pm.accountName} • ${pm.accountNumber}` : pm.type);
@@ -3288,10 +3307,16 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-xs sm:text-sm font-bold truncate">{pm.provider}</span>
                                     {isOrbi ? (
-                                      <span className="inline-flex items-center gap-1 bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shadow-sm">
-                                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                                        Coming Soon
-                                      </span>
+                                      canUseOrbi ? (
+                                        <span className="inline-flex items-center gap-1 bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shadow-sm">
+                                          Instant QR
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider shadow-sm">
+                                          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                          Coming Soon
+                                        </span>
+                                      )
                                     ) : !pm.isActive ? (
                                       <span className="text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 uppercase tracking-wider bg-red-600 text-white shadow-sm">
                                         Maintenance
@@ -3532,8 +3557,12 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                     )}
                     <div className="flex justify-between items-center pt-0.5 border-t border-slate-200">
                       <span className="text-slate-600 font-semibold">ORDER STATUS:</span>
-                      <span className="bg-amber-100 text-amber-900 text-[9px] font-extrabold px-1.5 py-0.5 rounded border border-amber-300">
-                        Payment Pending Verification
+                      <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border ${
+                        orderSuccess.paymentStatus === 'Paid'
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : 'bg-amber-100 text-amber-900 border-amber-300'
+                      }`}>
+                        {orderSuccess.paymentStatus === 'Paid' ? 'Paid & Verified Online' : 'Payment Pending Verification'}
                       </span>
                     </div>
                   </div>
@@ -3689,6 +3718,17 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 
               {/* Bottom Action Footer */}
               <div className="p-4 bg-slate-950 border-t border-slate-800 space-y-2 shrink-0">
+                {orbiGatewayLive && orderSuccess.paymentStatus !== 'Paid' && (
+                  <button
+                    type="button"
+                    onClick={() => setOrbiCheckoutOrder(orderSuccess)}
+                    className="w-full bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-black py-2.5 px-3 rounded-xl shadow-lg shadow-indigo-500/20 transition-all flex items-center justify-center gap-2 text-xs cursor-pointer active:scale-95"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>Pay Now via Orbi Pay Online ({formatTZS(orderSuccess.totalAmount)})</span>
+                  </button>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     onClick={() => setPrintingInvoiceOrder(orderSuccess)}
@@ -3934,6 +3974,47 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
         clientOrders={orders}
       />
 </React.Suspense>
+
+      {/* Live Online Orbi Pay Gateway Modal */}
+      {orbiCheckoutOrder && (
+        <OrbiPayAutoModal
+          isOpen={Boolean(orbiCheckoutOrder)}
+          onClose={() => setOrbiCheckoutOrder(null)}
+          amount={Number(orbiCheckoutOrder.totalAmount || 0)}
+          orderId={orbiCheckoutOrder.id}
+          customerName={orbiCheckoutOrder.customerName}
+          customerPhone={orbiCheckoutOrder.customerPhone || orbiCheckoutOrder.phone}
+          cashierName="Online Storefront"
+          items={orbiCheckoutOrder.items || []}
+          receiptDraft={{
+            orderId: orbiCheckoutOrder.id,
+            skipStockDeduction: true,
+            items: orbiCheckoutOrder.items || [],
+            subtotal: Number(orbiCheckoutOrder.subtotal || orbiCheckoutOrder.totalAmount || 0),
+            tax: Number(orbiCheckoutOrder.tax || 0),
+            discount: Number(orbiCheckoutOrder.discount || 0),
+            total: Number(orbiCheckoutOrder.totalAmount || 0),
+            customerName: orbiCheckoutOrder.customerName,
+            customerPhone: orbiCheckoutOrder.customerPhone || orbiCheckoutOrder.phone || '',
+            customerEmail: orbiCheckoutOrder.customerEmail || '',
+            includeVat: orbiCheckoutOrder.includeVat === true,
+            vatPercentage: orbiCheckoutOrder.vatPercentage ?? 0,
+          }}
+          formatTZS={formatTZS}
+          isDark={isDark}
+          onAutoCompleted={({ order: updatedOrd }) => {
+            setOrbiCheckoutOrder(null);
+            setOrderSuccess((prev) =>
+              updatedOrd
+                ? updatedOrd
+                : prev
+                ? { ...prev, paymentStatus: 'Paid', status: 'Completed' }
+                : prev
+            );
+            addToast('Orbi Pay payment verified! Your order is now paid.', 'success');
+          }}
+        />
+      )}
 
       {/* Back to Top Floating Button (Appears only when user scrolls down product listing pages) */}
       {!selectedProduct && (

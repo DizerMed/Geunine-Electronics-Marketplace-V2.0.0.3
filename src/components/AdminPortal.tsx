@@ -3105,6 +3105,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [isOnlineTransferDrawerOpen, setIsOnlineTransferDrawerOpen] = useState(false);
   const [onlineTransferSearch, setOnlineTransferSearch] = useState('');
   const [isOrbiPayPosOpen, setIsOrbiPayPosOpen] = useState(false);
+  const [orbiGatewayLive, setOrbiGatewayLive] = useState(false);
+  useEffect(() => {
+    fetch('/api/payments/orbi-pay/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.isLive === 'boolean') {
+          setOrbiGatewayLive(data.isLive);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [orbiPayPendingPayload, setOrbiPayPendingPayload] = useState<{
     amount: number;
     orderId?: string;
@@ -3303,20 +3314,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       );
     }
 
-    // Active Orbi Pay Automated Payment Gateway (supports QR & Wallet Auto-Complete)
+    // Orbi Pay Online Gateway: only active in POS Register when live gateway credentials are configured
     list.push({
       id: configuredOrbiMethod?.id || 'orbi-pay',
       name: configuredOrbiMethod?.provider || 'Orbi Pay',
-      subtitle: configuredOrbiMethod?.accountNumber
-        ? `Auto-Complete Gateway (${configuredOrbiMethod.accountNumber})`
-        : 'Instant Auto-Payment Gateway (ORBI-9901)',
+      subtitle: orbiGatewayLive
+        ? (configuredOrbiMethod?.accountNumber
+            ? `Live Online Gateway (${configuredOrbiMethod.accountNumber})`
+            : 'Live Online Gateway (ORBI-9901)')
+        : 'Online Gateway (Requires Live Keys)',
       type: 'Orbi Pay',
-      isUpcoming: false,
-      isDisabled: false,
+      isUpcoming: !orbiGatewayLive,
+      isDisabled: !orbiGatewayLive,
     });
 
     return list;
-  }, [settingsForm.paymentMethods, storeSettings?.paymentMethods]);
+  }, [settingsForm.paymentMethods, storeSettings?.paymentMethods, orbiGatewayLive]);
 
 
 
@@ -4581,7 +4594,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       } else if (!options?.silent) {
         showAlert(
           'Transferred to Offline POS',
-          `Online Order ${order.id} is now transferred to Offline POS & ready to continue in Register or Orbi Pay Auto-Complete.`,
+          `Online Order ${order.id} is now transferred to Offline POS & ready to continue in Register.`,
           'alert'
         );
       }
@@ -9698,7 +9711,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             onOpenReceipt={(tx) => setLastReceipt(tx)}
             onLoadOrderIntoPosCart={handleLoadOrderIntoPosCart}
             onTransferToPos={(order) => handleTransferOnlineOrderToPos(order, { openInRegister: false })}
-            onOrbiAutoCompleted={handleOrbiAutoCompleted}
             onCompletePayment={handleCompleteOrderPaymentFromPos}
             onUpdateOrder={handleUpdateOrderFromPos}
             onCancelOrder={handleCancelOrderFromPos}
@@ -11550,8 +11562,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               {isOrbi && <Zap className="w-3 h-3 shrink-0" />}
                               <span className="text-xs truncate">{m.name}</span>
                               {isOrbi && (
-                                <span className={`text-[8px] px-1 py-0.2 rounded font-black uppercase ${isSelected ? 'bg-white/20 text-white' : 'bg-indigo-500/15 text-indigo-500'}`}>
-                                  Auto
+                                <span className={`text-[8px] px-1 py-0.2 rounded font-black uppercase ${
+                                  m.isDisabled
+                                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                                    : isSelected
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-indigo-500/15 text-indigo-500'
+                                }`}>
+                                  {m.isDisabled ? 'Standby' : 'Live'}
                                 </span>
                               )}
                             </button>
@@ -11782,7 +11800,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
                           {(posPaymentMethod || '').toLowerCase().includes('orbi') ? (
                             <span className="text-indigo-500 dark:text-indigo-400 font-bold">
-                              ⚡ Checkout will open Orbi Pay QR & Auto-Complete gateway to settle {formatTZS(posTotal)} automatically.
+                              ⚡ Checkout will open the live Orbi Pay QR & wallet gateway to verify {formatTZS(posTotal)}.
                             </span>
                           ) : (
                             <span>✓ Full payable amount of {formatTZS(posTotal)} received via {posPaymentMethod}.</span>
@@ -17577,7 +17595,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 <div>
                   <h3 className={`font-black text-base ${textTitle}`}>Transfer Online Order to Offline POS</h3>
                   <p className={`text-xs ${textSub}`}>
-                    Select a customer online order to transfer to Offline POS Register or settle automatically via Orbi Pay.
+                    Select a customer online order to transfer to Offline POS Register.
                   </p>
                 </div>
               </div>
@@ -17680,40 +17698,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         >
                           <Store className="w-3.5 h-3.5" />
                           <span>{isAlreadyTransferred ? 'Continue in POS' : 'Transfer & Open POS'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await handleTransferOnlineOrderToPos(o, { openInRegister: false, silent: true });
-                            setIsOnlineTransferDrawerOpen(false);
-                            setOrbiPayPendingPayload({
-                              amount: Math.max(0, Math.round(orderAmount)),
-                              orderId: o.id,
-                              customerName: o.customerName || o.customer_name || 'Online Customer',
-                              customerPhone: o.customerPhone || o.customer_phone || o.phone || '',
-                              items: o.items || [],
-                              receiptDraft: {
-                                orderId: o.id,
-                                skipStockDeduction: true,
-                                items: o.items || [],
-                                subtotal: Number(o.subtotal || orderAmount),
-                                tax: Number(o.tax || 0),
-                                discount: Number(o.discount || 0),
-                                total: orderAmount,
-                                customerName: o.customerName || o.customer_name || 'Online Customer',
-                                customerPhone: o.customerPhone || o.customer_phone || o.phone || '',
-                                customerEmail: o.customerEmail || o.customer_email || '',
-                                customerTin: o.customerTin || '',
-                                includeVat: o.includeVat === true,
-                                vatPercentage: o.includeVat === true ? (o.vatPercentage ?? 18) : 0,
-                              },
-                            });
-                            setIsOrbiPayPosOpen(true);
-                          }}
-                          className="px-3 py-2 rounded-xl text-xs font-black bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white shadow-sm flex items-center gap-1.5 transition-all"
-                        >
-                          <Zap className="w-3.5 h-3.5" />
-                          <span>Orbi Pay Auto</span>
                         </button>
                       </div>
                     </div>

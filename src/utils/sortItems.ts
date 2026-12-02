@@ -11,8 +11,8 @@ export function getItemUnitPrice(item: any): number {
 }
 
 /**
- * Sorts line items descending from highest unit price to lowest unit price,
- * breaking equal unit-price ties by higher line total first.
+ * Sorts line items descending from highest line total (unitPrice * quantity) to lowest,
+ * breaking equal line-total ties by higher unit price first.
  */
 export function sortItemsByPriceDesc<T = any>(items: T[] = []): T[] {
   if (!Array.isArray(items) || items.length <= 1) {
@@ -21,9 +21,11 @@ export function sortItemsByPriceDesc<T = any>(items: T[] = []): T[] {
   return [...items].sort((a: any, b: any) => {
     const priceA = getItemUnitPrice(a);
     const priceB = getItemUnitPrice(b);
-    if (priceB !== priceA) return priceB - priceA;
     const qtyA = Number(a?.quantity ?? a?.qty ?? 1) || 1;
     const qtyB = Number(b?.quantity ?? b?.qty ?? 1) || 1;
-    return priceB * qtyB - priceA * qtyA;
+    const totalA = priceA * qtyA;
+    const totalB = priceB * qtyB;
+    if (totalB !== totalA) return totalB - totalA;
+    return priceB - priceA;
   });
 }

@@ -23,6 +23,7 @@ import { SpecificationSidebar, ActiveFilterBar, FilterState, INITIAL_FILTER_STAT
 import { customAlert, customConfirm } from '../utils/dialog';
 import { getCartRecommendations } from '../utils/productRecommendations';
 import { OrbiPayAutoModal } from './OrbiPayAutoModal';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 import { 
   trackPageView, 
   trackProductView, 
@@ -3574,7 +3575,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                       <span>TOTAL (TZS)</span>
                     </div>
                     <div className="divide-y divide-slate-100 p-1">
-                      {orderSuccess.items.map((item: any, idx: number) => {
+                      {sortItemsByPriceDesc(orderSuccess.items || []).map((item: any, idx: number) => {
                         const unitPrice = item.price || item.product?.price || 0;
                         const itemTotal = unitPrice * item.quantity;
                         const isItemVat = item.product?.isVatInclusive !== false;

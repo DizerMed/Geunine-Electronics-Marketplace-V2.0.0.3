@@ -42,9 +42,9 @@ import {
 import { customConfirm } from '../utils/dialog';
 import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
 import { buildInvoiceVerificationUrl } from '../services/receiptQrService';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 
-const sortOrderItemsByPriceDesc = (items: OrderItem[] = []): OrderItem[] =>
-  [...items].sort((a, b) => Number(b.price ?? b.product?.price ?? 0) - Number(a.price ?? a.product?.price ?? 0));
+const sortOrderItemsByPriceDesc = (items: OrderItem[] = []): OrderItem[] => sortItemsByPriceDesc(items);
 
 export interface POSOrdersManagerProps {
   orders: Order[];

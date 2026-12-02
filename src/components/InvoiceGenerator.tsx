@@ -13,6 +13,7 @@ import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
 import { buildInvoiceVerificationUrl } from '../services/receiptQrService';
 import { customAlert } from '../utils/dialog';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 
 export interface InvoiceGeneratorProps {
   order: Order;
@@ -88,6 +89,8 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   const [showShareFormatModal, setShowShareFormatModal] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
 
+  const orderItems = useMemo(() => sortItemsByPriceDesc(order.items || []), [order.items]);
+
   const measureRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -96,7 +99,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     {
       pageNumber: 1,
       isFirstPage: true,
-      items: (order.items || []).map((item, idx) => ({ item, originalIndex: idx })),
+      items: orderItems.map((item, idx) => ({ item, originalIndex: idx })),
       includeLoan: docType !== 'delivery' && Boolean(order.isLoan),
       includeTotals: true,
       includePaymentOrSig: true,
@@ -316,14 +319,6 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     docNo: invoiceNo,
   });
   documentBaseNameRef.current = documentBaseName;
-  const orderItems = useMemo(() => {
-    const raw = order.items || [];
-    return [...raw].sort((a, b) => {
-      const priceA = Number(a.price ?? a.product?.price ?? 0);
-      const priceB = Number(b.price ?? b.product?.price ?? 0);
-      return priceB - priceA;
-    });
-  }, [order.items]);
   const totalUnits = orderItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
   const orderDate = (() => {
@@ -559,7 +554,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             p.pageNumber === n.pageNumber &&
             p.isFirstPage === n.isFirstPage &&
             p.items.length === n.items.length &&
-            p.items.every((it, ii) => it.originalIndex === n.items[ii]?.originalIndex) &&
+            p.items.every((it, ii) => it.originalIndex === n.items[ii]?.originalIndex && it.item === n.items[ii]?.item) &&
             p.includeLoan === n.includeLoan &&
             p.includeTotals === n.includeTotals &&
             p.includePaymentOrSig === n.includePaymentOrSig &&

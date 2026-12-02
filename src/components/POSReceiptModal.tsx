@@ -11,6 +11,7 @@ import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
 import { buildReceiptVerificationUrl } from '../services/receiptQrService';
 import { customAlert, customConfirm } from '../utils/dialog';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 
 interface POSReceiptModalProps {
   storeSettings?: StoreSettings;
@@ -101,14 +102,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
   const receiptTotal = receipt.total ?? receipt.totalAmount ?? 0;
   const discount = receipt.discount ?? 0;
 
-  const sortedReceiptItems = useMemo(() => {
-    const raw = receipt.items || [];
-    return [...raw].sort((a, b) => {
-      const priceA = Number(a.price ?? a.product?.price ?? 0);
-      const priceB = Number(b.price ?? b.product?.price ?? 0);
-      return priceB - priceA;
-    });
-  }, [receipt.items]);
+  const sortedReceiptItems = useMemo(
+    () => sortItemsByPriceDesc(receipt.items || []),
+    [receipt.items]
+  );
 
   // Item-level tax classification and subtotal grouping
   const taxAnalysis = groupCartItemsByTaxStatus(sortedReceiptItems, {

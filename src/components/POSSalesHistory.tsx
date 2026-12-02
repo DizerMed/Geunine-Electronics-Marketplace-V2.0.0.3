@@ -32,6 +32,7 @@ import {
 import { POSTransaction, SaleReturn, StoreSettings, Order } from '../types';
 import { isLoanTransaction } from '../utils/loanUtils';
 import { customAlert, customConfirm } from '../utils/dialog';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 import {
   isCompletedSaleReturn,
   getSaleReturnAmount,
@@ -1307,7 +1308,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
                 Purchased Items ({viewingTx.items?.length || 0})
               </h4>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {(viewingTx.items || []).map((item, idx) => (
+                {sortItemsByPriceDesc(viewingTx.items || []).map((item, idx) => (
                   <div
                     key={idx}
                     className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50"

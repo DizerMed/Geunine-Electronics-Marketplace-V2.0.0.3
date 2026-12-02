@@ -9,6 +9,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { formatTZS, formatToGMT3, StoreSettings, BRAND_LOGO_URL, POSTransaction } from '../types';
 import { parseReceiptQueryParams, fetchOnlineReceiptVerification, buildReceiptVerificationUrl } from '../services/receiptQrService';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
+import { sortItemsByPriceDesc } from '../utils/sortItems';
 
 interface ReceiptVerificationModalProps {
   isOpen: boolean;
@@ -98,7 +99,7 @@ export const ReceiptVerificationModal: React.FC<ReceiptVerificationModalProps> =
   const customerTin = rawReceipt?.customerTin || '';
   
   const items: any[] = Array.isArray(rawReceipt?.items) && rawReceipt.items.length > 0 
-    ? rawReceipt.items 
+    ? sortItemsByPriceDesc(rawReceipt.items)
     : [
         { 
           product: { name: 'Genuine Electronic Item / Purchase Order' },

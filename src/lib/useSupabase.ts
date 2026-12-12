@@ -777,8 +777,44 @@ export function useSupabaseCollection<T extends { id: string }>(
     }
 
     try {
+      const headers: Record<string, string> = {};
+      let bearerToken = '';
+      let serverToken = '';
+
+      if (typeof localStorage !== 'undefined') {
+        try {
+          const savedSession = localStorage.getItem('ge_user_session');
+          if (savedSession) {
+            const parsed = JSON.parse(savedSession);
+            serverToken = parsed?.serverToken || '';
+            bearerToken = parsed?.access_token || parsed?.session?.access_token || serverToken || '';
+          }
+        } catch {
+          // ignore parse error
+        }
+      }
+
+      if (isSupabaseConfigured) {
+        try {
+          const { data: { session } } = await supabaseClient.auth.getSession();
+          if (session?.access_token) {
+            bearerToken = session.access_token;
+          }
+        } catch {
+          // ignore session fetch error
+        }
+      }
+
+      if (bearerToken) {
+        headers['Authorization'] = `Bearer ${bearerToken}`;
+      }
+      if (serverToken) {
+        headers['x-admin-token'] = serverToken;
+      }
+
       const response = await fetch(`/api/data/${tableName}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers
       });
       const resJson = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -907,6 +943,9 @@ export function useSupabaseAuth() {
       };
 
       const formattedProfile = buildProfileFromUser(mergedUser);
+      const preservedServerToken = authUser.serverToken || (isSameUser ? localUser?.serverToken : undefined);
+      const preservedAccessToken = authUser.access_token || (isSameUser ? localUser?.access_token : undefined);
+      const preservedExpiresAt = authUser.expires_at || (isSameUser ? localUser?.expires_at : undefined);
       const sessionUser = {
         id: formattedProfile?.id,
         email: authUser.email,
@@ -916,7 +955,10 @@ export function useSupabaseAuth() {
         role: formattedProfile?.role,
         permissions: formattedProfile?.permissions || [],
         avatarUrl: formattedProfile?.avatarUrl,
-        user_metadata: authUser.user_metadata || {}
+        user_metadata: authUser.user_metadata || {},
+        ...(preservedServerToken ? { serverToken: preservedServerToken } : {}),
+        ...(preservedAccessToken ? { access_token: preservedAccessToken } : {}),
+        ...(preservedExpiresAt ? { expires_at: preservedExpiresAt } : {})
       };
       setUser(sessionUser);
       setProfile(formattedProfile);

@@ -155,7 +155,18 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
         const resData = await response.json().catch(() => null);
 
         if (response.ok && resData && resData.user) {
-          authenticatedUser = resData.user;
+          authenticatedUser = {
+            ...resData.user,
+            ...(resData.token ? { serverToken: resData.token } : {}),
+            ...(resData.session?.access_token ? { access_token: resData.session.access_token } : {}),
+            ...(resData.session?.expires_at ? { expires_at: resData.session.expires_at } : {}),
+          };
+          if (isSupabaseConfigured && resData.session?.access_token && resData.session?.refresh_token) {
+            supabaseClient.auth.setSession({
+              access_token: resData.session.access_token,
+              refresh_token: resData.session.refresh_token
+            }).catch(() => {});
+          }
         } else {
           throw new Error(resData?.error || 'Invalid email or password. Please check your credentials.');
         }

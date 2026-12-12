@@ -1743,6 +1743,72 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     );
   };
 
+  const handleClearAllSalesAndReturnsHistory = useCallback(async () => {
+    if (!isSuperAdmin) {
+      showAlert('Admin Access Required', 'Only an Administrator can clear sales history, purchases, and sales return history.', 'error');
+      return;
+    }
+
+    const authHeaders: Record<string, string> = {};
+    try {
+      const rawSession = typeof localStorage !== 'undefined' ? localStorage.getItem('ge_user_session') : null;
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession);
+        const tok = parsed?.access_token || parsed?.session?.access_token || parsed?.serverToken;
+        if (tok) authHeaders['Authorization'] = `Bearer ${tok}`;
+        if (parsed?.serverToken) authHeaders['x-admin-token'] = parsed.serverToken;
+      }
+    } catch {
+      // ignore storage parse error
+    }
+
+    const errors: string[] = [];
+
+    if (clearPOSTransactions) {
+      const res = await clearPOSTransactions();
+      if (res && res.success === false && res.error) errors.push(`Sales History: ${res.error}`);
+    } else {
+      const resp = await fetch('/api/data/posTransactions', { method: 'DELETE', headers: authHeaders });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        errors.push(`Sales History: ${errBody.error || resp.statusText}`);
+      }
+    }
+
+    if (clearPurchases) {
+      const res = await clearPurchases();
+      if (res && res.success === false && res.error) errors.push(`Purchases: ${res.error}`);
+    } else {
+      const resp = await fetch('/api/data/purchases', { method: 'DELETE', headers: authHeaders });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        errors.push(`Purchases: ${errBody.error || resp.statusText}`);
+      }
+    }
+
+    if (clearSalesReturns) {
+      const res = await clearSalesReturns();
+      if (res && res.success === false && res.error) errors.push(`Sales Returns: ${res.error}`);
+    } else {
+      const resp = await fetch('/api/data/salesReturns', { method: 'DELETE', headers: authHeaders });
+      if (!resp.ok) {
+        const errBody = await resp.json().catch(() => ({}));
+        errors.push(`Sales Returns: ${errBody.error || resp.statusText}`);
+      }
+    }
+
+    if (errors.length > 0) {
+      showAlert('Delete All Failed', errors.join(' | '), 'error');
+      throw new Error(errors.join(' | '));
+    }
+
+    showAlert(
+      'History Cleared',
+      'All POS Sales History, Purchases, and Sales Return History records have been permanently deleted.',
+      'alert'
+    );
+  }, [isSuperAdmin, clearPOSTransactions, clearPurchases, clearSalesReturns]);
+
   // Bulk Stock Adjuster Modal State
   const [isBulkStockModalOpen, setIsBulkStockModalOpen] = useState(false);
   const [bulkStockAction, setBulkStockAction] = useState<'add' | 'subtract' | 'set'>('add');
@@ -12205,16 +12271,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             posTransactions={posTransactions}
             orders={orders}
             salesReturns={salesReturns}
+            purchasesCount={purchases.length}
+            isAdmin={isSuperAdmin}
             storeSettings={storeSettings}
             onOpenReceipt={(tx) => setLastReceipt(tx)}
             onOpenSalesReturns={canAccess('SALE_RETURNS') ? () => setActiveTab('sales-returns') : undefined}
             onDeleteTransaction={deletePOSTransaction}
-            onClearAllTransactions={clearPOSTransactions}
+            onClearAllTransactions={isSuperAdmin ? handleClearAllSalesAndReturnsHistory : undefined}
             isDark={isDark}
             cardBg={cardBg}
             inputBg={inputBg}
             textTitle={textTitle}
             textSub={textSub}
+            showConfirm={showConfirm}
+            showPasswordConfirm={showPasswordConfirm}
             showAlert={showAlert}
           />
         )}

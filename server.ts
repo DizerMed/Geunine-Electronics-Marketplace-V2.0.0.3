@@ -101,6 +101,162 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
+const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session_secret');
+let cachedServerSessionSecret: string | null = null;
+
+function getServerSessionSecret(): string {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  if (process.env.SUPABASE_SERVICE_ROLE_KEY) return process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (cachedServerSessionSecret) return cachedServerSessionSecret;
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const existing = fs.readFileSync(SESSION_SECRET_FILE, 'utf-8').trim();
+      if (existing.length >= 32) {
+        cachedServerSessionSecret = existing;
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { encoding: 'utf-8', mode: 0o600 });
+    cachedServerSessionSecret = generated;
+    return generated;
+  } catch {
+    cachedServerSessionSecret = crypto.randomBytes(32).toString('hex');
+    return cachedServerSessionSecret;
+  }
+}
+
+function issueAuthSessionToken(userPayload: { id: string; email: string; role: string; permissions?: string[] }): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    id: userPayload.id,
+    email: String(userPayload.email || '').toLowerCase().trim(),
+    role: userPayload.role || 'customer',
+    permissions: Array.isArray(userPayload.permissions) ? userPayload.permissions : [],
+    iat: nowSec,
+    exp: nowSec + 7 * 24 * 60 * 60
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', getServerSessionSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyAuthSessionToken(token: string): { id: string; email: string; role: string; permissions: string[]; iat: number; exp: number } | null {
+  try {
+    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [encoded, providedSig] = parts;
+    if (!encoded || !providedSig) return null;
+    const expectedSig = crypto.createHmac('sha256', getServerSessionSecret()).update(encoded).digest('base64url');
+    const a = Buffer.from(providedSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8'));
+    if (!payload || !payload.email || typeof payload.exp !== 'number') return null;
+    if (Math.floor(Date.now() / 1000) > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function isAdminIdentity(email: string, role?: string, permissions?: string[], staffRecord?: any): boolean {
+  const cleanEmail = String(email || '').toLowerCase().trim();
+  if (!cleanEmail) return false;
+  if (cleanEmail === 'admin@genuine-electronics.com') return true;
+  if (staffRecord) {
+    const status = String(staffRecord.status || '').toLowerCase();
+    if (status === 'inactive' || status === 'suspended') return false;
+    const staffRole = String(staffRecord.role || '').toLowerCase().trim();
+    const staffPerms = Array.isArray(staffRecord.permissions) ? staffRecord.permissions : [];
+    if (['admin', 'super admin', 'administrator'].includes(staffRole) || staffPerms.includes('ALL')) {
+      return true;
+    }
+    return false;
+  }
+  const normalizedRole = String(role || '').toLowerCase().trim();
+  const perms = Array.isArray(permissions) ? permissions : [];
+  return ['admin', 'super admin', 'administrator'].includes(normalizedRole) || perms.includes('ALL');
+}
+
+async function verifyAdminRequest(req: express.Request): Promise<{ authorized: boolean; status: number; error?: string; email?: string }> {
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader && authHeader.startsWith('Bearer ') ? authHeader.substring(7).trim() : '';
+  const fallbackAdminToken = typeof req.headers['x-admin-token'] === 'string' ? req.headers['x-admin-token'].trim() : '';
+  const candidateTokens = [bearerToken, fallbackAdminToken].filter(Boolean);
+
+  if (candidateTokens.length === 0) {
+    return {
+      authorized: false,
+      status: 401,
+      error: 'Admin authentication is required. Please sign in as Admin.'
+    };
+  }
+
+  const supabase = getSupabaseAdmin();
+  let resolvedUser: { email: string; role?: string; permissions?: string[] } | null = null;
+
+  for (const tok of candidateTokens) {
+    const localPayload = verifyAuthSessionToken(tok);
+    if (localPayload) {
+      resolvedUser = {
+        email: localPayload.email,
+        role: localPayload.role,
+        permissions: localPayload.permissions
+      };
+      break;
+    }
+  }
+
+  if (!resolvedUser && supabase && bearerToken) {
+    try {
+      const { data, error } = await supabase.auth.getUser(bearerToken);
+      if (!error && data?.user?.email) {
+        resolvedUser = {
+          email: data.user.email.toLowerCase().trim(),
+          role: data.user.user_metadata?.role,
+          permissions: data.user.user_metadata?.permissions
+        };
+      }
+    } catch {
+      // Ignore and fail closed below
+    }
+  }
+
+  if (!resolvedUser) {
+    return {
+      authorized: false,
+      status: 401,
+      error: 'Invalid or expired admin session. Please sign in again as Admin.'
+    };
+  }
+
+  const cleanEmail = resolvedUser.email.toLowerCase().trim();
+  let staffRecord: any = null;
+  if (memoryStore['staff']) {
+    staffRecord = Object.values(memoryStore['staff']).find((s: any) => s?.email?.toLowerCase().trim() === cleanEmail) || null;
+  }
+  if (!staffRecord && supabase) {
+    try {
+      const { data: staffData } = await supabase.from('staff').select('*').eq('email', cleanEmail).maybeSingle();
+      if (staffData) staffRecord = staffData;
+    } catch {
+      // ignore lookup error
+    }
+  }
+
+  if (!isAdminIdentity(cleanEmail, resolvedUser.role, resolvedUser.permissions, staffRecord)) {
+    return {
+      authorized: false,
+      status: 403,
+      error: 'Admin Access required: only Super Admin accounts can perform this action.'
+    };
+  }
+
+  return { authorized: true, status: 200, email: cleanEmail };
+}
+
 let memoryStore: Record<string, Record<string, any>> = {
   products: {},
   categories: {},
@@ -115,7 +271,8 @@ let memoryStore: Record<string, Record<string, any>> = {
   purchases: {},
   purchaseReturns: {},
   salesReturns: {},
-  orbi_payments: {}
+  orbi_payments: {},
+  _cleared_collections: {}
 };
 
 function loadDiskDb() {
@@ -523,8 +680,8 @@ function loadDiskDb() {
     saveDiskDb();
   }
 
-  // Seed default stock purchases if empty
-  if (!memoryStore['purchases'] || Object.keys(memoryStore['purchases']).length === 0) {
+  // Seed default stock purchases if empty and not explicitly cleared by Admin
+  if (!memoryStore['_cleared_collections']?.['purchases'] && (!memoryStore['purchases'] || Object.keys(memoryStore['purchases']).length === 0)) {
     if (!memoryStore['purchases']) memoryStore['purchases'] = {};
     const samplePurchases = [
       {
@@ -570,8 +727,8 @@ function loadDiskDb() {
     saveDiskDb();
   }
 
-  // Seed default purchase returns (debit notes) if empty
-  if (!memoryStore['purchaseReturns'] || Object.keys(memoryStore['purchaseReturns']).length === 0) {
+  // Seed default purchase returns (debit notes) if empty and not explicitly cleared by Admin
+  if (!memoryStore['_cleared_collections']?.['purchaseReturns'] && (!memoryStore['purchaseReturns'] || Object.keys(memoryStore['purchaseReturns']).length === 0)) {
     if (!memoryStore['purchaseReturns']) memoryStore['purchaseReturns'] = {};
     const samplePurchaseReturns = [
       {
@@ -605,8 +762,8 @@ function loadDiskDb() {
     saveDiskDb();
   }
 
-  // Seed default sales returns (customer POS returns) if empty
-  if (!memoryStore['salesReturns'] || Object.keys(memoryStore['salesReturns']).length === 0) {
+  // Seed default sales returns (customer POS returns) if empty and not explicitly cleared by Admin
+  if (!memoryStore['_cleared_collections']?.['salesReturns'] && (!memoryStore['salesReturns'] || Object.keys(memoryStore['salesReturns']).length === 0)) {
     if (!memoryStore['salesReturns']) memoryStore['salesReturns'] = {};
     const sampleSalesReturns = [
       {
@@ -1672,20 +1829,29 @@ app.post('/api/auth/login', async (req, res) => {
 
         const displayName = staffMember?.name || data.user.user_metadata?.full_name || cleanEmail.split('@')[0];
 
+        const permissions = staffMember?.permissions || (isAdmin ? ['ALL'] : []);
+        const serverToken = issueAuthSessionToken({
+          id: data.user.id,
+          email: cleanEmail,
+          role,
+          permissions
+        });
+
         return res.json({
           user: {
             id: data.user.id,
             email: data.user.email,
             role,
             displayName,
-            permissions: staffMember?.permissions || (isAdmin ? ['ALL'] : []),
+            permissions,
             user_metadata: {
               ...data.user.user_metadata,
               role,
               full_name: displayName
             }
           },
-          session: data.session
+          session: data.session,
+          token: serverToken
         });
       } else if (error) {
         return res.status(401).json({ error: error.message || 'Invalid email or password.' });
@@ -1741,7 +1907,8 @@ app.post('/api/auth/login', async (req, res) => {
       user_metadata: { full_name: displayName, role }
     };
 
-    res.json({ user, token: 'session_active' });
+    const signedToken = issueAuthSessionToken(user);
+    res.json({ user, token: signedToken });
   } catch (error: any) {
     console.error("Login Error:", error);
     res.status(400).json({ error: error.message || 'Login failed' });
@@ -1856,6 +2023,22 @@ app.post('/api/auth/validate-session', async (req, res) => {
           valid: false,
           reason: 'TOKEN_EXPIRED',
           error: 'Session token has expired while offline.'
+        });
+      }
+    }
+
+    if (token) {
+      const localTokenPayload = verifyAuthSessionToken(token);
+      if (localTokenPayload) {
+        return res.json({
+          valid: true,
+          user: {
+            id: localTokenPayload.id,
+            email: localTokenPayload.email,
+            role: localTokenPayload.role,
+            displayName: localTokenPayload.email.split('@')[0],
+            permissions: localTokenPayload.permissions
+          }
         });
       }
     }
@@ -4712,43 +4895,80 @@ app.delete('/api/data/:collection/:id', async (req, res) => {
   }
 });
 
-// DELETE ALL or BULK DELETE in collection
+// DELETE ALL or BULK DELETE in collection (Admin Access Only)
 app.delete('/api/data/:collection', async (req, res) => {
   try {
+    const authCheck = await verifyAdminRequest(req);
+    if (!authCheck.authorized) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+
     const colName = validateCollection(req.params.collection);
     const sqlTable = getSqlTableName(colName);
     const supabase = getSupabaseAdmin();
+    let supabaseSynced = false;
 
-    if (!supabase) {
-      return res.status(503).json({ error: 'Database service is currently unconfigured or unavailable.' });
-    }
-
-    // Retrieve all items from Supabase first so we can remove their images from cloud storage
-    const { data: allItemsData, error: fetchError } = await supabase.from(sqlTable).select('*');
-    if (!fetchError && Array.isArray(allItemsData)) {
-      try {
-        const imagesToDelete: string[] = [];
-        for (const item of allItemsData) {
-          const normalized = normalizeFromSupabase(colName, item);
-          if (normalized.image) imagesToDelete.push(normalized.image);
-          if (Array.isArray(normalized.images)) imagesToDelete.push(...normalized.images);
-          if (normalized.avatar) imagesToDelete.push(normalized.avatar);
-          if (normalized.heroImage) imagesToDelete.push(normalized.heroImage);
-          if (normalized.logoUrl) imagesToDelete.push(normalized.logoUrl);
+    if (supabase) {
+      // Retrieve all items from Supabase first so we can remove their images from cloud storage
+      const { data: allItemsData, error: fetchError } = await supabase.from(sqlTable).select('*');
+      if (!fetchError && Array.isArray(allItemsData)) {
+        try {
+          const imagesToDelete: string[] = [];
+          for (const item of allItemsData) {
+            const normalized = normalizeFromSupabase(colName, item);
+            if (normalized.image) imagesToDelete.push(normalized.image);
+            if (Array.isArray(normalized.images)) imagesToDelete.push(...normalized.images);
+            if (normalized.avatar) imagesToDelete.push(normalized.avatar);
+            if (normalized.heroImage) imagesToDelete.push(normalized.heroImage);
+            if (normalized.logoUrl) imagesToDelete.push(normalized.logoUrl);
+          }
+          if (imagesToDelete.length > 0) {
+            cleanupStorageImages(imagesToDelete);
+          }
+        } catch (bulkDelErr: any) {
+          console.warn('Storage image bulk deletion error:', bulkDelErr.message);
         }
-        if (imagesToDelete.length > 0) {
-          cleanupStorageImages(imagesToDelete);
-        }
-      } catch (bulkDelErr: any) {
-        console.warn('Storage image bulk deletion error:', bulkDelErr.message);
       }
+
+      if (sqlTable === 'pos_transactions') {
+        try {
+          await supabase.from('pos_transaction_items').delete().neq('id', '___non_existent___');
+        } catch (relErr: any) {
+          console.warn('POS transaction items bulk delete warning:', relErr?.message);
+        }
+        try {
+          await supabase.from('loan_repayments').delete().neq('id', '___non_existent___');
+        } catch (relErr: any) {
+          console.warn('Loan repayments bulk delete warning:', relErr?.message);
+        }
+      }
+
+      const { error } = await supabase.from(sqlTable).delete().neq('id', '___non_existent___');
+      if (error) {
+        console.error(`[Supabase Bulk Delete Error] on ${sqlTable}:`, error.message);
+        return res.status(500).json({ error: `Cloud bulk delete failed: ${error.message}` });
+      }
+      supabaseSynced = true;
     }
 
-    const { error } = await supabase.from(sqlTable).delete().neq('id', '___non_existent___');
-    if (error) {
-      console.error(`[Supabase Bulk Delete Error] on ${sqlTable}:`, error.message);
-      return res.status(500).json({ error: `Cloud bulk delete failed: ${error.message}` });
+    // Clear in-memory store and persist cleared marker so server restarts don't re-seed sample fixtures
+    memoryStore[colName] = {};
+    if (colName === 'pos_transactions') memoryStore['posTransactions'] = {};
+    if (colName === 'posTransactions') memoryStore['pos_transactions'] = {};
+    if (colName === 'sales_returns') memoryStore['salesReturns'] = {};
+    if (colName === 'salesReturns') memoryStore['sales_returns'] = {};
+    if (colName === 'purchase_returns') memoryStore['purchaseReturns'] = {};
+    if (colName === 'purchaseReturns') memoryStore['purchase_returns'] = {};
+
+    if (!memoryStore['_cleared_collections']) memoryStore['_cleared_collections'] = {};
+    memoryStore['_cleared_collections'][colName] = true;
+    if (colName === 'sales_returns' || colName === 'salesReturns') {
+      memoryStore['_cleared_collections']['salesReturns'] = true;
     }
+    if (colName === 'purchase_returns' || colName === 'purchaseReturns') {
+      memoryStore['_cleared_collections']['purchaseReturns'] = true;
+    }
+    saveDiskDb(true);
 
     broadcastEvent({
       type: 'COLLECTION_UPDATE',
@@ -4757,7 +4977,7 @@ app.delete('/api/data/:collection', async (req, res) => {
       timestamp: Date.now()
     });
 
-    res.json({ success: true, supabaseSynced: true });
+    res.json({ success: true, supabaseSynced });
   } catch (error: any) {
     console.error(`DELETE /api/data/${req.params.collection} failed:`, error.message);
     res.status(500).json({ error: error.message });

@@ -46,6 +46,8 @@ interface POSSalesHistoryProps {
   posTransactions: POSTransaction[];
   orders?: Order[];
   salesReturns?: SaleReturn[];
+  purchasesCount?: number;
+  isAdmin?: boolean;
   storeSettings?: StoreSettings;
   onOpenReceipt: (tx: POSTransaction) => void;
   onOpenSalesReturns?: () => void;
@@ -57,6 +59,7 @@ interface POSSalesHistoryProps {
   textTitle: string;
   textSub: string;
   showConfirm?: (title: string, message: string, onConfirm: () => void, type?: 'confirm' | 'warning') => void;
+  showPasswordConfirm?: (title: string, message: string, onConfirm: (pass: string) => void) => void;
   showAlert?: (title: string, message: string, type?: 'alert' | 'error' | 'warning') => void;
 }
 
@@ -152,6 +155,8 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
   posTransactions = [],
   orders = [],
   salesReturns = [],
+  purchasesCount = 0,
+  isAdmin = false,
   storeSettings,
   onOpenReceipt,
   onOpenSalesReturns,
@@ -163,6 +168,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
   textTitle,
   textSub,
   showConfirm,
+  showPasswordConfirm,
   showAlert,
 }) => {
   const safeConfirm = async (title: string, message: string, onConfirm: () => void, type?: 'confirm' | 'warning') => {
@@ -710,24 +716,56 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
             </button>
           )}
 
-          {posTransactions.length > 0 && onClearAllTransactions && (
-            <button
-              onClick={() => {
-                safeConfirm(
-                  'Clear All Records',
-                  'Are you sure you want to delete ALL POS sales history records? This action cannot be undone.',
-                  async () => {
-                    await onClearAllTransactions();
-                  },
-                  'warning'
-                );
-              }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600/10 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/20 transition-all flex items-center gap-1.5 shadow-sm"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Clear All</span>
-            </button>
-          )}
+          {isAdmin && (posTransactions.length > 0 || purchasesCount > 0 || salesReturns.length > 0) && onClearAllTransactions && (() => {
+            const totalDeleteAllCount = posTransactions.length + purchasesCount + salesReturns.length;
+            return (
+              <button
+                onClick={() => {
+                  safeConfirm(
+                    'Delete All Sales, Purchases & Returns',
+                    `Are you sure you want to permanently delete ALL ${posTransactions.length} Sales History, ${purchasesCount} Purchases, and ${salesReturns.length} Sales Return History records? This action cannot be undone.`,
+                    () => {
+                      const confirmationString = `Delete All ${totalDeleteAllCount}`;
+                      setTimeout(() => {
+                        if (showPasswordConfirm) {
+                          showPasswordConfirm(
+                            'Confirm Deletion',
+                            `Type "${confirmationString}" to permanently delete these ${totalDeleteAllCount} records (Sales History, Purchases & Sales Returns).`,
+                            async (pass: string) => {
+                              if (pass !== confirmationString) {
+                                if (showAlert) {
+                                  showAlert('Error', 'Confirmation string does not match.', 'error');
+                                } else {
+                                  await customAlert('Confirmation string does not match.', 'Error');
+                                }
+                                return;
+                              }
+                              try {
+                                await onClearAllTransactions();
+                                setSelectedIds([]);
+                              } catch {
+                                // Parent handler displays error feedback
+                              }
+                            }
+                          );
+                        } else {
+                          Promise.resolve(onClearAllTransactions())
+                            .then(() => setSelectedIds([]))
+                            .catch(() => {});
+                        }
+                      }, 150);
+                    },
+                    'warning'
+                  );
+                }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-600/10 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/20 transition-all flex items-center gap-1.5 shadow-sm"
+                title="Admin Only: Permanently delete all POS Sales History, Purchases, and Sales Return History"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete All</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 

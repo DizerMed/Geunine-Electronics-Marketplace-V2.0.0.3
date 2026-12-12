@@ -114,20 +114,24 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const popularSearches = ['TV', 'Subwoofer', 'Hisense', 'Samsung', 'Fridge', 'AC', 'Boss'];
 
+  const onlineProducts = React.useMemo(() => {
+    return (products || []).filter((p: any) => !p?.isLocalOnly && !p?.is_local_only);
+  }, [products]);
+
   const matchingProducts = React.useMemo(() => {
     const term = String(searchTerm || '').trim().toLowerCase();
     if (!term) {
-      // If empty, show featured/popular products
-      return products.filter((p) => p.featured || (p.rating && p.rating >= 4.8)).slice(0, 6);
+      // If empty, show featured/popular online products
+      return onlineProducts.filter((p) => p.featured || (p.rating && p.rating >= 4.8)).slice(0, 6);
     }
-    return products.filter(
+    return onlineProducts.filter(
       (p) =>
         (p.name && String(p.name || "").toLowerCase().includes(term)) ||
         (p.brand && String(p.brand || "").toLowerCase().includes(term)) ||
         (p.category && String(p.category || "").toLowerCase().includes(term)) ||
         (p.description && String(p.description || "").toLowerCase().includes(term))
     );
-  }, [searchTerm, products]);
+  }, [searchTerm, onlineProducts]);
 
   const renderSearchDropdown = (isFocused: boolean, setIsFocused: (f: boolean) => void) => {
     if (!isFocused) return null;
@@ -288,9 +292,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('nav-action', handleNavAction);
   }, []);
 
-  const topProducts = products.filter(p => p.featured).slice(0, 3);
-  const newArrivals = [...products].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 3);
-  const brands = Array.from(new Set(products.map((p) => p.brand))).slice(0, 8);
+  const topProducts = onlineProducts.filter(p => p.featured).slice(0, 3);
+  const newArrivals = [...onlineProducts].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 3);
+  const brands = Array.from(new Set(onlineProducts.map((p) => p.brand))).slice(0, 8);
 
   const toggleLanguage = () => {
     setLanguage(language === 'en' ? 'sw' : 'en');

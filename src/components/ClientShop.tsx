@@ -231,9 +231,13 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
   // Generate a new random shuffle seed on every component reload
   const [shuffleSeed] = useState(() => Math.random().toString());
 
-  // Deterministically shuffle the product list based on the shuffleSeed
+  const onlineProducts = useMemo(() => {
+    return (products || []).filter((p: any) => !p?.isLocalOnly && !p?.is_local_only);
+  }, [products]);
+
+  // Deterministically shuffle the online product list based on the shuffleSeed
   const shuffledProducts = useMemo(() => {
-    if (!products || products.length === 0) return [];
+    if (!onlineProducts || onlineProducts.length === 0) return [];
     
     const getHash = (str: string) => {
       let hash = 0;
@@ -244,12 +248,12 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
       return Math.abs(hash);
     };
 
-    return [...products].sort((a, b) => {
+    return [...onlineProducts].sort((a, b) => {
       const hashA = getHash(a.id + shuffleSeed);
       const hashB = getHash(b.id + shuffleSeed);
       return hashA - hashB;
     });
-  }, [products, shuffleSeed]);
+  }, [onlineProducts, shuffleSeed]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -514,7 +518,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 
       if (targetId) {
         const targetLower = String(targetId || '').toLowerCase();
-        const found = products.find(
+        const found = onlineProducts.find(
           (p) =>
             String(p?.id || '').toLowerCase() === targetLower ||
             (p.sku && String(p?.sku || '').toLowerCase() === targetLower) ||
@@ -568,20 +572,20 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
       window.removeEventListener('hashchange', handleUrlRouting);
       window.removeEventListener('popstate', handleUrlRouting);
     };
-  }, [products, scrollToDeals]);
+  }, [onlineProducts, scrollToDeals]);
 
   // Keep Dynamic SEO synchronized with selected product, category, or search
   useEffect(() => {
     if (storeSettings) {
       applyDynamicSEOMetadata(storeSettings, 'client', {
-        products,
+        products: onlineProducts,
         categoriesList,
         currentProduct: selectedProduct,
         currentCategory: selectedCategory !== 'All' ? selectedCategory : undefined,
         searchQuery: searchTerm,
       });
     }
-  }, [storeSettings, products, categoriesList, selectedProduct, selectedCategory, searchTerm]);
+  }, [storeSettings, onlineProducts, categoriesList, selectedProduct, selectedCategory, searchTerm]);
 
   React.useEffect(() => {
     const handleNavAction = (e: Event) => {
@@ -637,7 +641,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
             scrollToDeals(filter);
           } else if (customEvent.detail.startsWith('product_')) {
             const prodId = customEvent.detail.replace('product_', '');
-            const found = products.find((p) => 
+            const found = onlineProducts.find((p) => 
               p.id === prodId || 
               (p.sku && String(p?.sku || '').toLowerCase() === String(prodId || '').toLowerCase()) ||
               (p.name && String(p?.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-') === prodId.toLowerCase()) ||
@@ -647,7 +651,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
               setSelectedProduct(found);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             } else {
-              const partial = products.find(p => p.id.includes(prodId) || prodId.includes(p.id));
+              const partial = onlineProducts.find(p => p.id.includes(prodId) || prodId.includes(p.id));
               if (partial) {
                 setSelectedProduct(partial);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -659,7 +663,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
     };
     window.addEventListener('nav-action', handleNavAction);
     return () => window.removeEventListener('nav-action', handleNavAction);
-  }, [products, scrollToDeals]);
+  }, [onlineProducts, scrollToDeals]);
 
 
   const sortedCategoriesList = React.useMemo(() => {
@@ -689,7 +693,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
       image: 'https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&q=80&w=400',
     };
   };
-  const brands = ['All', ...Array.from(new Set(products.map((p) => p.brand)))];
+  const brands = ['All', ...Array.from(new Set(onlineProducts.map((p) => p.brand)))];
 
   // Track Page Views, Selected Products, and Filter Interactions
   useEffect(() => {
@@ -2170,7 +2174,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                 </div>
 
                 {/* Modern Fallback: Recommended / Featured Products */}
-                {products && products.length > 0 && (
+                {onlineProducts && onlineProducts.length > 0 && (
                   <div className="w-full">
                     <div className="flex items-center justify-between mb-6 pb-3 border-b border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-2.5">
@@ -2189,7 +2193,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-6">
-                      {products.filter(p => p.featured || (p.rating && p.rating >= 4.7)).slice(0, 5).map((product) => (
+                      {onlineProducts.filter(p => p.featured || (p.rating && p.rating >= 4.7)).slice(0, 5).map((product) => (
                         <div
                           key={product.id}
                           className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700/60 overflow-hidden shadow-sm hover:shadow-xl transition-all flex flex-col group cursor-pointer"

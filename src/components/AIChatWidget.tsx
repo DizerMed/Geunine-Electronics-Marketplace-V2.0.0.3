@@ -274,8 +274,10 @@ export const AIChatWidget: React.FC<AIChatWidgetProps> = ({
     e.target.value = '';
   };
 
+  const onlineProducts = products.filter((p: any) => !p?.isLocalOnly && !p?.is_local_only);
+
   // Filtered Products for Picker
-  const filteredProducts = products.filter((p) => {
+  const filteredProducts = onlineProducts.filter((p) => {
     if (!productSearchQuery) return true;
     const q = productSearchQuery.toLowerCase();
     return (
@@ -440,7 +442,7 @@ export const AIChatWidget: React.FC<AIChatWidgetProps> = ({
     if (tagMatches) {
       tagMatches.forEach((tag) => {
         const id = tag.replace(/\[PRODUCT:/i, '').replace(']', '').trim();
-        const p = products.find(
+        const p = onlineProducts.find(
           (prod) =>
             prod.id.toLowerCase() === id.toLowerCase() ||
             (prod.sku && prod.sku.toLowerCase() === id.toLowerCase()) ||
@@ -454,9 +456,9 @@ export const AIChatWidget: React.FC<AIChatWidgetProps> = ({
     }
 
     // 2. Look for catalog product names or model numbers in text
-    if (products.length > 0) {
+    if (onlineProducts.length > 0) {
       const lowerText = text.toLowerCase();
-      products.forEach((p) => {
+      onlineProducts.forEach((p) => {
         if (foundIds.has(p.id)) return;
         const lowerName = p.name.toLowerCase();
         if (lowerText.includes(lowerName) || (p.sku && lowerText.includes(p.sku.toLowerCase()))) {
@@ -539,7 +541,7 @@ export const AIChatWidget: React.FC<AIChatWidgetProps> = ({
           context: isSwahili 
             ? 'Ushauri na msaada wa ununuzi wa vifaa halisi vya elektroniki Tanzania'
             : 'Orbi AI client shopping assistance and genuine electronics specs consultation for Tanzania',
-          productCatalog: products.map((p) => ({
+          productCatalog: onlineProducts.map((p) => ({
             id: p.id,
             name: p.name,
             brand: p.brand,

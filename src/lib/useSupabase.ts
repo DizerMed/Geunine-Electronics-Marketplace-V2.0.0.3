@@ -215,6 +215,11 @@ function normalizeClientItem<T>(tableName: string, item: any): T {
     if (clone.is_genuine_verified !== undefined && clone.is_genuine_verified !== null) clone.isGenuineVerified = Boolean(clone.is_genuine_verified);
     if (clone.isgenuineverified !== undefined && clone.isgenuineverified !== null) clone.isGenuineVerified = Boolean(clone.isgenuineverified);
 
+    const parseLocalOnly = (val: any) => (typeof val === 'string' ? val.trim().toLowerCase() === 'true' : Boolean(val));
+    if (clone.is_local_only !== undefined && clone.is_local_only !== null) clone.isLocalOnly = parseLocalOnly(clone.is_local_only);
+    if (clone.islocalonly !== undefined && clone.islocalonly !== null) clone.isLocalOnly = parseLocalOnly(clone.islocalonly);
+    if (clone.isLocalOnly !== undefined && clone.isLocalOnly !== null) clone.isLocalOnly = parseLocalOnly(clone.isLocalOnly);
+
     const rawImages = clone.images ?? clone.images_gallery ?? clone.imagesgallery ?? clone.additional_images ?? clone.additionalimages ?? clone.gallery_images;
     if (rawImages !== undefined && rawImages !== null) {
       if (Array.isArray(rawImages)) {
@@ -452,7 +457,7 @@ export function useSupabaseCollection<T extends { id: string }>(
         if (cached) {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return parsed;
+            return parsed.map((item) => normalizeClientItem<T>(tableName, item));
           }
         }
       } catch (_) {}

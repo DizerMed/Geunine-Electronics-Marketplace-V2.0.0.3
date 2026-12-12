@@ -485,6 +485,14 @@ export default function App() {
     });
   }, [products, productReviewsMap]);
 
+  const onlineProducts = useMemo(() => {
+    return (productsWithReviews || []).filter((p: any) => {
+      const localFlag = p?.isLocalOnly ?? p?.is_local_only ?? p?.islocalonly;
+      if (typeof localFlag === 'string') return localFlag.trim().toLowerCase() !== 'true';
+      return !localFlag;
+    });
+  }, [productsWithReviews]);
+
   const addCategory = (categoryData: Omit<CategoryItem, 'id'>) => {
     const newCategory: CategoryItem = {
       ...categoryData,
@@ -530,11 +538,11 @@ export default function App() {
   // Dynamic Real-time Automatic SEO Synchronization
   useEffect(() => {
     applyDynamicSEOMetadata(storeSettings, currentView, {
-      products,
+      products: currentView === 'admin' ? products : onlineProducts,
       categoriesList: categories,
       searchQuery: searchTerm,
     });
-  }, [storeSettings, currentView, products, categories, searchTerm]);
+  }, [storeSettings, currentView, products, onlineProducts, categories, searchTerm]);
 
   // Sync client state to local storage
   useEffect(() => {
@@ -939,7 +947,7 @@ export default function App() {
                   onOpenAiAssistant={() => setIsAiAssistantOpen(true)}
                   searchTerm={searchTerm}
                   setSearchTerm={setSearchTerm}
-                  products={products}
+                  products={onlineProducts}
                   theme={effectiveClientTheme}
                   onToggleTheme={cycleClientTheme}
                   clientThemeMode={clientThemeMode}
@@ -950,7 +958,7 @@ export default function App() {
                   onLoginClick={() => setIsAuthModalOpen(true)}
                 />
                 <ClientApp
-                  products={productsWithReviews}
+                  products={onlineProducts}
                   productsLoading={productsLoading}
                   categoriesList={categories}
                   cart={cart}
@@ -1141,7 +1149,7 @@ export default function App() {
             <AIChatWidget
               isOpen={isAiAssistantOpen}
               onClose={() => setIsAiAssistantOpen(false)}
-              products={products}
+              products={onlineProducts}
               theme={effectiveClientTheme}
               storeSettings={storeSettings}
               onSelectProduct={handleSelectProductFromAI}

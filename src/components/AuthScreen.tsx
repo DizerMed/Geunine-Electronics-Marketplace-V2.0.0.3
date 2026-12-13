@@ -13,6 +13,28 @@ interface AuthScreenProps {
 type AuthMode = 'signin' | 'signup' | 'forgot_password';
 type ResetMethod = 'direct' | 'email';
 
+async function fetchAuthWithTimeout(url: string, options: RequestInit, timeoutMs: number = 10000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function promiseWithTimeout<T>(promise: Promise<T> | PromiseLike<T>, timeoutMs: number = 8000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Authentication request timed out. Please try again.')), timeoutMs);
+  });
+  try {
+    return await Promise.race([Promise.resolve(promise), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }: AuthScreenProps) {
   const [mode, setMode] = useState<AuthMode>('signin');
   const [resetMethod, setResetMethod] = useState<ResetMethod>('direct');
@@ -43,11 +65,11 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
         if (resetMethod === 'email' || isAdminEmail) {
           // Model 1: Send official recovery email link via Supabase Auth
           try {
-            const res = await fetch('/api/auth/send-reset-email', {
+            const res = await fetchAuthWithTimeout('/api/auth/send-reset-email', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ email: cleanEmail })
-            });
+            }, 10000);
             const data = await res.json().catch(() => null);
             if (res.ok && data) {
               setSuccessMsg(data.message || `Password reset instructions have been dispatched to ${cleanEmail}.`);
@@ -56,7 +78,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
             }
           } catch (emailErr: any) {
             if (isSupabaseConfigured) {
-              const { error: supaErr } = await supabaseClient.auth.resetPasswordForEmail(cleanEmail);
+              const { error: supaErr } = await promiseWithTimeout(supabaseClient.auth.resetPasswordForEmail(cleanEmail), 8000);
               if (supaErr) throw new Error(supaErr.message || 'Failed to send reset email.');
               setSuccessMsg(`A secure recovery link has been dispatched to ${cleanEmail}.`);
             } else {
@@ -77,7 +99,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
         // 1. Try server endpoint
         let serverErrorMsg: string | null = null;
         try {
-          const res = await fetch('/api/auth/reset-password-direct', {
+          const res = await fetchAuthWithTimeout('/api/auth/reset-password-direct', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -86,7 +108,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
               fullName: fullName.trim(),
               newPassword: password
             })
-          });
+          }, 10000);
 
           const resData = await res.json().catch(() => null);
           if (res.ok && resData && resData.user) {
@@ -145,12 +167,13 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
         : { email: cleanEmail, password };
 
       // Step 1: Attempt backend API endpoint
+      let step1NetworkOrServerError: string | null = null;
       try {
-        const response = await fetch(endpoint, {
+        const response = await fetchAuthWithTimeout(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
-        });
+        }, 10000);
 
         const resData = await response.json().catch(() => null);
 
@@ -162,33 +185,46 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
             ...(resData.session?.expires_at ? { expires_at: resData.session.expires_at } : {}),
           };
           if (isSupabaseConfigured && resData.session?.access_token && resData.session?.refresh_token) {
-            supabaseClient.auth.setSession({
-              access_token: resData.session.access_token,
-              refresh_token: resData.session.refresh_token
-            }).catch(() => {});
+            await promiseWithTimeout(
+              supabaseClient.auth.setSession({
+                access_token: resData.session.access_token,
+                refresh_token: resData.session.refresh_token
+              }),
+              3500
+            ).catch(() => {});
           }
+        } else if (response.status < 500 && resData?.error) {
+          const rejectionError = new Error(resData.error);
+          (rejectionError as any).isAuthRejection = true;
+          throw rejectionError;
         } else {
-          throw new Error(resData?.error || 'Invalid email or password. Please check your credentials.');
+          step1NetworkOrServerError = resData?.error || 'Authentication server is temporarily unavailable.';
         }
       } catch (apiErr: any) {
-        if (apiErr.message && !apiErr.message.includes('Failed to fetch') && !apiErr.message.includes('Unexpected token')) {
+        if (apiErr?.isAuthRejection) {
           throw apiErr;
         }
+        step1NetworkOrServerError = apiErr?.name === 'AbortError'
+          ? 'Login request timed out. Please try again.'
+          : (apiErr?.message || 'Unable to reach authentication server.');
       }
 
-      // Step 2: Direct client-side Supabase if server was unreachable via network
+      // Step 2: Direct client-side Supabase fallback if server was unreachable or returned 5xx
       if (!authenticatedUser && isSupabaseConfigured) {
         if (mode === 'signup') {
-          const { data: supaSignUp, error: supaErr } = await supabaseClient.auth.signUp({
-            email: cleanEmail,
-            password,
-            options: {
-              data: {
-                full_name: fullName.trim(),
-                role: isAdminEmail ? 'admin' : 'customer'
+          const { data: supaSignUp, error: supaErr } = await promiseWithTimeout(
+            supabaseClient.auth.signUp({
+              email: cleanEmail,
+              password,
+              options: {
+                data: {
+                  full_name: fullName.trim(),
+                  role: isAdminEmail ? 'admin' : 'customer'
+                }
               }
-            }
-          });
+            }),
+            8000
+          );
           if (supaErr) {
             throw new Error(supaErr.message || 'Failed to create account.');
           }
@@ -198,14 +234,19 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
               email: cleanEmail,
               displayName: fullName.trim() || cleanEmail.split('@')[0],
               fullName: fullName.trim(),
-              role: isAdminEmail ? 'admin' : 'customer'
+              role: isAdminEmail ? 'admin' : 'customer',
+              ...(supaSignUp.session?.access_token ? { access_token: supaSignUp.session.access_token } : {}),
+              ...(supaSignUp.session?.expires_at ? { expires_at: supaSignUp.session.expires_at } : {})
             };
           }
         } else {
-          const { data: supaSignIn, error: supaErr } = await supabaseClient.auth.signInWithPassword({
-            email: cleanEmail,
-            password
-          });
+          const { data: supaSignIn, error: supaErr } = await promiseWithTimeout(
+            supabaseClient.auth.signInWithPassword({
+              email: cleanEmail,
+              password
+            }),
+            8000
+          );
           if (supaErr) {
             throw new Error(supaErr.message || 'Invalid email or password.');
           }
@@ -215,7 +256,10 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
             let userFullName = supaSignIn.user.user_metadata?.full_name;
 
             try {
-              const { data: staffData } = await supabaseClient.from('staff').select('*').eq('email', cleanEmail).maybeSingle();
+              const { data: staffData } = await promiseWithTimeout(
+                supabaseClient.from('staff').select('*').eq('email', cleanEmail).maybeSingle(),
+                3000
+              );
               if (staffData) {
                 userRole = staffData.role || 'Staff';
                 userPermissions = staffData.permissions || ['POS_ACCESS', 'VIEW_CATALOG'];
@@ -229,10 +273,16 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
               displayName: userFullName || cleanEmail.split('@')[0],
               fullName: userFullName,
               role: userRole,
-              permissions: userPermissions
+              permissions: userPermissions,
+              ...(supaSignIn.session?.access_token ? { access_token: supaSignIn.session.access_token } : {}),
+              ...(supaSignIn.session?.expires_at ? { expires_at: supaSignIn.session.expires_at } : {})
             };
           }
         }
+      }
+
+      if (!authenticatedUser && step1NetworkOrServerError) {
+        throw new Error(step1NetworkOrServerError);
       }
 
       if (authenticatedUser) {
@@ -260,7 +310,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
   const isDark = theme === 'dark';
 
   return (
-    <div className={`fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-sm transition-colors duration-300 ${
+    <div className={`fixed inset-0 z-[120] flex items-center justify-center p-4 backdrop-blur-sm transition-colors duration-300 ${
       isDark ? 'bg-slate-950/90' : 'bg-slate-900/40'
     }`}>
       <div className={`relative w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border transition-all duration-300 max-h-[92vh] flex flex-col ${

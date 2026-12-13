@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from
 import { Product, CartItem, Order, POSTransaction, StoreSettings, CategoryItem, BRAND_LOGO_URL, Staff, UserProfile, Review, getEATCurrentParts, Purchase, PurchaseReturn, SaleReturn } from './types';
 import { Navbar } from './components/Navbar';
 import { FullScreenSaveLoader } from './components/FullScreenSaveLoader';
-import { useSupabaseCollection, useSupabaseAuth } from './lib/useSupabase';
+import { useSupabaseCollection, useSupabaseAuth, clearSupabaseLocalTokens } from './lib/useSupabase';
 import { applyDynamicSEOMetadata } from './lib/seoManager';
 import { useLoanAlerts } from './hooks/useLoanAlerts';
 import { ShieldCheck, BotMessageSquare } from 'lucide-react';
@@ -43,7 +43,7 @@ const Footer = lazyWithRetry(() => import('./components/Footer').then(m => ({ de
 const ClientProfileModal = lazyWithRetry(() => import('./components/ClientProfileModal').then(m => ({ default: m.ClientProfileModal })));
 
 const AdminApp = lazyWithRetry(() => import('./components/AdminPortal').then(m => ({ default: m.AdminPortal })));
-const AuthScreen = lazyWithRetry(() => import('./components/AuthScreen').then(m => ({ default: m.AuthScreen })));
+import { AuthScreen } from './components/AuthScreen';
 
 export function isStaffOrAdminUser(u?: any, prof?: any, staffList?: Staff[]): boolean {
   if (!u && !prof) return false;
@@ -404,16 +404,25 @@ export default function App() {
   }, []);
 
   const handleAdminLogout = async () => {
-    try {
-      const { supabaseClient } = await import('./lib/supabaseClient');
-      await supabaseClient.auth.signOut();
-    } catch (err) {
-      console.warn('Backend logout failed, proceeding with local view change', err);
-    }
     localStorage.removeItem('ge_user_session');
+    clearSupabaseLocalTokens();
     setSessionExpiredNotice(null);
+    setIsProfileModalOpen(false);
+    setIsAuthModalOpen(false);
+    window.dispatchEvent(new Event('auth-logout'));
     window.dispatchEvent(new Event('auth-state-changed'));
-    setCurrentView('client');
+
+    // Run Supabase local sign-out in background with timeout so UI never blocks or stalls
+    import('./lib/supabaseClient')
+      .then(({ supabaseClient }) =>
+        Promise.race([
+          supabaseClient.auth.signOut({ scope: 'local' }),
+          new Promise((resolve) => setTimeout(resolve, 2500))
+        ])
+      )
+      .catch((err) => {
+        console.warn('Backend logout failed, proceeding with cleared local session', err);
+      });
   };
 
   const handleAuthSuccess = () => {
@@ -1017,19 +1026,15 @@ export default function App() {
 
               {/* Storefront Auth Screen Modal */}
               {isAuthModalOpen && (
-                <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-in fade-in">
-                  <div className="relative w-full max-w-md">
-                    <Suspense fallback={<div className="flex-1 flex items-center justify-center p-12"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div></div>}><AuthScreen 
-                      theme={effectiveClientTheme}
-                      sessionExpiredMessage={sessionExpiredNotice}
-                      onSuccess={handleAuthSuccess}
-                      onCancel={() => {
-                        setIsAuthModalOpen(false);
-                        setSessionExpiredNotice(null);
-                      }}
-                    /></Suspense>
-                  </div>
-                </div>
+                <AuthScreen 
+                  theme={effectiveClientTheme}
+                  sessionExpiredMessage={sessionExpiredNotice}
+                  onSuccess={handleAuthSuccess}
+                  onCancel={() => {
+                    setIsAuthModalOpen(false);
+                    setSessionExpiredNotice(null);
+                  }}
+                />
               )}
             </div>
           ) : (
@@ -1131,7 +1136,7 @@ export default function App() {
                 </div>
               )
             ) : (
-              <Suspense fallback={<div className="flex-1 flex items-center justify-center p-12"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div></div>}><AuthScreen 
+              <AuthScreen 
                 theme={effectiveAdminTheme} 
                 sessionExpiredMessage={sessionExpiredNotice}
                 onSuccess={handleAuthSuccess} 
@@ -1139,7 +1144,7 @@ export default function App() {
                   setCurrentView('client');
                   setSessionExpiredNotice(null);
                 }} 
-              /></Suspense>
+              />
             )
           )}
 

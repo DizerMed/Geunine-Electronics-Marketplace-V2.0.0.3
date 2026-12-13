@@ -1792,69 +1792,89 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
-    const cleanEmail = email.toLowerCase().trim();
+    const cleanEmail = String(email).toLowerCase().trim();
     const isAdmin = cleanEmail === 'admin@genuine-electronics.com';
     const supabase = getSupabaseAdmin();
 
-    if (supabase) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password
-      });
+    if (supabase && isSupabaseAvailable()) {
+      try {
+        const { data, error }: any = await withTimeout(
+          supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password
+          }),
+          5000
+        );
 
-      if (!error && data?.user) {
-        // Query staff table to check if user has staff role/permissions
-        let role = isAdmin ? 'admin' : (data.user.user_metadata?.role || 'customer');
-        let staffMember: any = null;
+        if (!error && data?.user) {
+          markSupabaseSuccess();
+          // Query staff table to check if user has staff role/permissions
+          let role = isAdmin ? 'admin' : (data.user.user_metadata?.role || 'customer');
+          let staffMember: any = null;
 
-        try {
-          const { data: staffData } = await supabase.from('staff').select('*').eq('email', cleanEmail).maybeSingle();
-          if (staffData) {
-            staffMember = staffData;
-            if (!isAdmin) role = staffData.role || 'Staff';
-          }
-        } catch (_) {}
-
-        if (!staffMember && memoryStore['staff']) {
-          const localStaff = Object.values(memoryStore['staff']).find((s: any) => s.email?.toLowerCase() === cleanEmail);
-          if (localStaff) {
-            staffMember = localStaff;
-            if (!isAdmin) role = localStaff.role || 'Staff';
-          }
-        }
-
-        if (staffMember && (staffMember.status === 'Inactive' || staffMember.status === 'Suspended')) {
-          return res.status(403).json({ error: 'This staff account has been deactivated. Please contact the administrator.' });
-        }
-
-        const displayName = staffMember?.name || data.user.user_metadata?.full_name || cleanEmail.split('@')[0];
-
-        const permissions = staffMember?.permissions || (isAdmin ? ['ALL'] : []);
-        const serverToken = issueAuthSessionToken({
-          id: data.user.id,
-          email: cleanEmail,
-          role,
-          permissions
-        });
-
-        return res.json({
-          user: {
-            id: data.user.id,
-            email: data.user.email,
-            role,
-            displayName,
-            permissions,
-            user_metadata: {
-              ...data.user.user_metadata,
-              role,
-              full_name: displayName
+          try {
+            const { data: staffData }: any = await withTimeout(
+              supabase.from('staff').select('*').eq('email', cleanEmail).maybeSingle(),
+              2500
+            );
+            if (staffData) {
+              staffMember = staffData;
+              if (!isAdmin) role = staffData.role || 'Staff';
             }
-          },
-          session: data.session,
-          token: serverToken
-        });
-      } else if (error) {
-        return res.status(401).json({ error: error.message || 'Invalid email or password.' });
+          } catch (_) {}
+
+          if (!staffMember && memoryStore['staff']) {
+            const localStaff = Object.values(memoryStore['staff']).find((s: any) => s.email?.toLowerCase() === cleanEmail);
+            if (localStaff) {
+              staffMember = localStaff;
+              if (!isAdmin) role = localStaff.role || 'Staff';
+            }
+          }
+
+          if (staffMember && (staffMember.status === 'Inactive' || staffMember.status === 'Suspended')) {
+            return res.status(403).json({ error: 'This staff account has been deactivated. Please contact the administrator.' });
+          }
+
+          const displayName = staffMember?.name || data.user.user_metadata?.full_name || cleanEmail.split('@')[0];
+
+          const permissions = staffMember?.permissions || (isAdmin ? ['ALL'] : []);
+          const serverToken = issueAuthSessionToken({
+            id: data.user.id,
+            email: cleanEmail,
+            role,
+            permissions
+          });
+
+          return res.json({
+            user: {
+              id: data.user.id,
+              email: data.user.email,
+              role,
+              displayName,
+              permissions,
+              user_metadata: {
+                ...data.user.user_metadata,
+                role,
+                full_name: displayName
+              }
+            },
+            session: data.session,
+            token: serverToken
+          });
+        } else if (error) {
+          const errMsg = String(error.message || '').toLowerCase();
+          const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
+          if (isTransient) {
+            markSupabaseFailure(error.message);
+          } else {
+            const hasLocalAccount = Boolean(memoryStore['auth_users'] && memoryStore['auth_users'][cleanEmail]);
+            if (!hasLocalAccount) {
+              return res.status(401).json({ error: error.message || 'Invalid email or password.' });
+            }
+          }
+        }
+      } catch (supaErr: any) {
+        markSupabaseFailure(supaErr?.message || 'Auth login timeout');
       }
     }
 
@@ -1868,7 +1888,7 @@ app.post('/api/auth/login', async (req, res) => {
       existingAuth = {
         id: 'staff-admin-01',
         email: cleanEmail,
-        password: password || 'admin123',
+        password: process.env.ADMIN_DEFAULT_PASSWORD || 'password123',
         role: 'Super Admin',
         fullName: 'Genuine Electronics Owner',
         permissions: ['ALL'],
@@ -1933,39 +1953,64 @@ app.post('/api/auth/signup', async (req, res) => {
 
     let createdId = `usr_${Date.now()}`;
 
-    if (supabase) {
-      const { data, error } = await supabase.auth.admin.createUser({
-        email: cleanEmail,
-        password,
-        email_confirm: true,
-        user_metadata: { full_name: cleanName, role }
-      });
+    if (supabase && isSupabaseAvailable()) {
+      try {
+        const { data, error }: any = await withTimeout(
+          supabase.auth.admin.createUser({
+            email: cleanEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: cleanName, role }
+          }),
+          5000
+        );
 
-      if (!error && data?.user) {
-        createdId = data.user.id;
-        // Also persist user profile in profiles table
-        try {
-          await supabase.from('profiles').upsert({
+        if (!error && data?.user) {
+          markSupabaseSuccess();
+          createdId = data.user.id;
+          // Also persist user profile in profiles table
+          try {
+            await withTimeout(
+              supabase.from('profiles').upsert({
+                id: data.user.id,
+                email: cleanEmail,
+                full_name: cleanName,
+                role,
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString()
+              }),
+              2500
+            );
+          } catch (_) {}
+
+          const serverToken = issueAuthSessionToken({
             id: data.user.id,
             email: cleanEmail,
-            full_name: cleanName,
             role,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
+            permissions: isAdmin ? ['ALL'] : []
           });
-        } catch (_) {}
 
-        return res.json({
-          user: {
-            id: data.user.id,
-            email: data.user.email,
-            role,
-            displayName: cleanName,
-            user_metadata: data.user.user_metadata
+          return res.json({
+            user: {
+              id: data.user.id,
+              email: data.user.email,
+              role,
+              displayName: cleanName,
+              user_metadata: data.user.user_metadata
+            },
+            token: serverToken
+          });
+        } else if (error) {
+          const errMsg = String(error.message || '').toLowerCase();
+          const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
+          if (isTransient) {
+            markSupabaseFailure(error.message);
+          } else {
+            return res.status(400).json({ error: error.message || 'Failed to create account in Supabase.' });
           }
-        });
-      } else if (error) {
-        return res.status(400).json({ error: error.message || 'Failed to create account in Supabase.' });
+        }
+      } catch (supaErr: any) {
+        markSupabaseFailure(supaErr?.message || 'Auth signup timeout');
       }
     }
 
@@ -2000,7 +2045,8 @@ app.post('/api/auth/signup', async (req, res) => {
       user_metadata: { full_name: cleanName, role }
     };
 
-    res.json({ user });
+    const serverToken = issueAuthSessionToken(user);
+    res.json({ user, token: serverToken });
   } catch (error: any) {
     console.error("Signup Error:", error);
     res.status(400).json({ error: error.message || 'Signup failed' });
@@ -2043,46 +2089,75 @@ app.post('/api/auth/validate-session', async (req, res) => {
       }
     }
 
-    if (token && supabase) {
-      const { data, error } = await supabase.auth.getUser(token);
-      if (error || !data?.user) {
-        return res.status(401).json({
-          valid: false,
-          reason: 'TOKEN_EXPIRED',
-          error: error?.message || 'Authentication token is invalid or has expired.'
-        });
-      }
+    if (token && supabase && isSupabaseAvailable()) {
+      try {
+        const { data, error }: any = await withTimeout(supabase.auth.getUser(token), 4000);
+        if (!error && data?.user) {
+          markSupabaseSuccess();
+          const user = data.user;
+          const cleanEmail = (user.email || '').toLowerCase().trim();
+          const isAdmin = cleanEmail === 'admin@genuine-electronics.com';
+          const role = isAdmin ? 'admin' : (user.user_metadata?.role || 'customer');
 
-      const user = data.user;
-      const cleanEmail = (user.email || '').toLowerCase().trim();
-      const isAdmin = cleanEmail === 'admin@genuine-electronics.com';
-      const role = isAdmin ? 'admin' : (user.user_metadata?.role || 'customer');
-
-      return res.json({
-        valid: true,
-        user: {
-          id: user.id,
-          email: user.email,
-          role,
-          displayName: user.user_metadata?.full_name || user.email?.split('@')[0],
-          user_metadata: user.user_metadata
+          return res.json({
+            valid: true,
+            user: {
+              id: user.id,
+              email: user.email,
+              role,
+              displayName: user.user_metadata?.full_name || user.email?.split('@')[0],
+              user_metadata: user.user_metadata
+            }
+          });
+        } else if (error) {
+          const errMsg = String(error.message || '').toLowerCase();
+          const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
+          if (!isTransient) {
+            return res.status(401).json({
+              valid: false,
+              reason: 'TOKEN_EXPIRED',
+              error: error?.message || 'Authentication token is invalid or has expired.'
+            });
+          }
+          markSupabaseFailure(error.message);
         }
-      });
+      } catch (supaErr: any) {
+        markSupabaseFailure(supaErr?.message || 'Session validation timeout');
+      }
     }
 
     if (email) {
-      const cleanEmail = email.toLowerCase().trim();
-      if (supabase) {
-        const { data: usersData, error: listErr } = await supabase.auth.admin.listUsers();
-        if (!listErr && usersData?.users) {
-          const found = (usersData.users as any[]).find((u: any) => u.email?.toLowerCase() === cleanEmail);
-          if (!found) {
-            return res.status(401).json({
-              valid: false,
-              reason: 'USER_NOT_FOUND',
-              error: 'Account no longer exists in Supabase.'
-            });
+      const cleanEmail = String(email).toLowerCase().trim();
+      const localAuthUser = memoryStore['auth_users'] && memoryStore['auth_users'][cleanEmail];
+      const localStaff: any = memoryStore['staff']
+        ? Object.values(memoryStore['staff']).find((s: any) => s.email?.toLowerCase().trim() === cleanEmail)
+        : null;
+
+      if ((localStaff && (localStaff.status === 'Inactive' || localStaff.status === 'Suspended')) ||
+          (localAuthUser && (localAuthUser.status === 'Inactive' || localAuthUser.status === 'Suspended'))) {
+        return res.status(401).json({
+          valid: false,
+          reason: 'ACCOUNT_DEACTIVATED',
+          error: 'This staff account has been deactivated.'
+        });
+      }
+
+      if (!localAuthUser && !localStaff && supabase && isSupabaseAvailable()) {
+        try {
+          const { data: usersData, error: listErr }: any = await withTimeout(supabase.auth.admin.listUsers(), 4000);
+          if (!listErr && usersData?.users) {
+            markSupabaseSuccess();
+            const found = (usersData.users as any[]).find((u: any) => u.email?.toLowerCase() === cleanEmail);
+            if (!found) {
+              return res.status(401).json({
+                valid: false,
+                reason: 'USER_NOT_FOUND',
+                error: 'Account no longer exists in Supabase.'
+              });
+            }
           }
+        } catch (supaErr: any) {
+          markSupabaseFailure(supaErr?.message || 'Supabase listUsers timeout');
         }
       }
 
@@ -2090,10 +2165,10 @@ app.post('/api/auth/validate-session', async (req, res) => {
       return res.json({
         valid: true,
         user: {
-          id: userId || `usr_${cleanEmail}`,
+          id: userId || localAuthUser?.id || localStaff?.id || `usr_${cleanEmail}`,
           email: cleanEmail,
-          role: isAdmin ? 'admin' : 'customer',
-          displayName: cleanEmail.split('@')[0]
+          role: isAdmin ? 'admin' : (localStaff?.role || localAuthUser?.role || 'customer'),
+          displayName: localStaff?.name || localAuthUser?.fullName || cleanEmail.split('@')[0]
         }
       });
     }

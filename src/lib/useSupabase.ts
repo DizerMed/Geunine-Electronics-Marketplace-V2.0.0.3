@@ -899,6 +899,34 @@ export async function pullAllFromSupabase() {
   return { success: true, message: 'App is running in direct online sync mode.' };
 }
 
+const promiseWithTimeout = async <T,>(promise: Promise<T>, timeoutMs: number = 4000): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Auth operation timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+export const clearSupabaseLocalTokens = () => {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.includes('-auth-token')) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+};
+
 const getInitialUserSession = () => {
   try {
     const saved = localStorage.getItem('ge_user_session');
@@ -934,7 +962,14 @@ export function useSupabaseAuth() {
   const [profile, setProfile] = useState<any>(() => buildProfileFromUser(getInitialUserSession()));
   const [loading, setLoading] = useState(false);
 
-  const syncAuth = useCallback((authUser: any) => {
+  const syncAuth = useCallback((authUser: any, forceClear: boolean = false) => {
+    if (forceClear) {
+      setUser(null);
+      setProfile(null);
+      setLoading(false);
+      return;
+    }
+
     if (authUser) {
       // Check existing local session to avoid overwriting rich staff role and permissions
       const localUser = getInitialUserSession();
@@ -987,20 +1022,35 @@ export function useSupabaseAuth() {
   }, []);
 
   useEffect(() => {
+    let isMounted = true;
     let subscription: any = null;
 
     if (isSupabaseConfigured) {
-      supabaseClient.auth.getSession().then(({ data: { session } }) => {
-        if (session?.user) {
-          syncAuth(session.user);
-        } else {
-          syncAuth(null);
-        }
-      }).catch(() => {
-        syncAuth(null);
-      });
+      promiseWithTimeout(supabaseClient.auth.getSession(), 4000)
+        .then(({ data: { session } }) => {
+          if (!isMounted) return;
+          if (session?.user) {
+            syncAuth(session.user);
+          } else {
+            syncAuth(null);
+          }
+        })
+        .catch(() => {
+          if (isMounted) syncAuth(null);
+        });
 
-      const authSub = supabaseClient.auth.onAuthStateChange((_event, session) => {
+      const authSub = supabaseClient.auth.onAuthStateChange((event, session) => {
+        if (!isMounted) return;
+        if (event === 'SIGNED_OUT') {
+          const localUser = getInitialUserSession();
+          // Only keep a local session if it is an explicit serverToken session; otherwise clear cleanly
+          if (!localUser || !localUser.serverToken) {
+            syncAuth(null, true);
+          } else {
+            syncAuth(localUser);
+          }
+          return;
+        }
         syncAuth(session?.user ?? null);
       });
       subscription = authSub?.data?.subscription;
@@ -1008,22 +1058,36 @@ export function useSupabaseAuth() {
       syncAuth(null);
     }
 
+    const handleExplicitLogout = () => {
+      syncAuth(null, true);
+    };
+
     const handleAuthChange = () => {
-      if (isSupabaseConfigured) {
-        supabaseClient.auth.getSession().then(({ data: { session } }) => {
-          if (session?.user) {
-            syncAuth(session.user);
-          } else {
-            const localUser = getInitialUserSession();
-            syncAuth(localUser);
-          }
-        }).catch(() => {
-          const localUser = getInitialUserSession();
-          syncAuth(localUser);
-        });
-      } else {
-        const localUser = getInitialUserSession();
-        syncAuth(localUser);
+      const localUser = getInitialUserSession();
+      if (!localUser || !localUser.email) {
+        syncAuth(null, true);
+        return;
+      }
+
+      // Immediately reflect localUser so login UI never waits on Supabase lock contention
+      syncAuth(localUser);
+
+      if (isSupabaseConfigured && !localUser.serverToken) {
+        promiseWithTimeout(supabaseClient.auth.getSession(), 3500)
+          .then(({ data: { session } }) => {
+            if (!isMounted) return;
+            const latestLocal = getInitialUserSession();
+            if (!latestLocal) {
+              syncAuth(null, true);
+              return;
+            }
+            if (session?.user) {
+              syncAuth(session.user);
+            }
+          })
+          .catch(() => {
+            // Keep localUser already synced
+          });
       }
     };
 
@@ -1040,7 +1104,7 @@ export function useSupabaseAuth() {
 
       try {
         let isSessionValid = true;
-        let tokenToVerify = currentLocalSession.session?.access_token || currentLocalSession.access_token;
+        let tokenToVerify = currentLocalSession.session?.access_token || currentLocalSession.access_token || currentLocalSession.serverToken;
         const expiresAt = currentLocalSession.session?.expires_at || currentLocalSession.expires_at;
 
         if (expiresAt && typeof expiresAt === 'number') {
@@ -1050,28 +1114,40 @@ export function useSupabaseAuth() {
           }
         }
 
-        if (isSessionValid && isSupabaseConfigured) {
+        // Only require a live client Supabase session when the user doesn't hold a valid serverToken
+        if (isSessionValid && isSupabaseConfigured && !currentLocalSession.serverToken) {
           try {
-            const { data: { session }, error: sessionErr } = await supabaseClient.auth.getSession();
-            if (sessionErr || !session) {
+            const { data: { session }, error: sessionErr } = await promiseWithTimeout(
+              supabaseClient.auth.getSession(),
+              4000
+            );
+            if (sessionErr) {
               isSessionValid = false;
-            } else {
+            } else if (session) {
               tokenToVerify = session.access_token;
-              const { data: { user: supaUser }, error: userErr } = await supabaseClient.auth.getUser(session.access_token);
+              const { data: { user: supaUser }, error: userErr } = await promiseWithTimeout(
+                supabaseClient.auth.getUser(session.access_token),
+                4000
+              );
               if (userErr || !supaUser) {
                 isSessionValid = false;
-              } else {
+              } else if (getInitialUserSession()) {
                 syncAuth(supaUser);
               }
+            } else if (!tokenToVerify) {
+              isSessionValid = false;
             }
           } catch {
-            isSessionValid = false;
+            // Do not force-logout solely on a client-side timeout; let /api/auth/validate-session decide if token is present
+            if (!tokenToVerify) {
+              isSessionValid = false;
+            }
           }
         }
 
         if (isSessionValid) {
           try {
-            const res = await fetch('/api/auth/validate-session', {
+            const res = await fetchWithTimeout('/api/auth/validate-session', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -1083,31 +1159,30 @@ export function useSupabaseAuth() {
                 userId: currentLocalSession.id,
                 expiresAt
               })
-            });
+            }, 5000);
 
-            if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
               isSessionValid = false;
-            } else {
+            } else if (res.ok) {
               const resData = await res.json().catch(() => ({}));
               if (resData.valid === false) {
                 isSessionValid = false;
               }
             }
-          } catch (e) {
-            // Server unreachable
+          } catch {
+            // Server unreachable or timed out; keep existing session while offline/transiently unreachable
           }
         }
 
-        if (!isSessionValid) {
-          try {
-            if (isSupabaseConfigured) {
-              await supabaseClient.auth.signOut().catch(() => {});
-            }
-          } catch (_) {}
-
+        if (!isSessionValid && getInitialUserSession()) {
           localStorage.removeItem('ge_user_session');
+          clearSupabaseLocalTokens();
           setUser(null);
           setProfile(null);
+
+          if (isSupabaseConfigured) {
+            promiseWithTimeout(supabaseClient.auth.signOut({ scope: 'local' }), 2500).catch(() => {});
+          }
 
           window.dispatchEvent(new CustomEvent('session-expired', {
             detail: {
@@ -1122,14 +1197,17 @@ export function useSupabaseAuth() {
       }
     };
 
+    window.addEventListener('auth-logout', handleExplicitLogout);
     window.addEventListener('auth-state-changed', handleAuthChange);
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('online', validateSessionOnline);
 
     return () => {
+      isMounted = false;
       if (subscription) {
         subscription.unsubscribe();
       }
+      window.removeEventListener('auth-logout', handleExplicitLogout);
       window.removeEventListener('auth-state-changed', handleAuthChange);
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('online', validateSessionOnline);

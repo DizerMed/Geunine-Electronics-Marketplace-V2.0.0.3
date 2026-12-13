@@ -2356,314 +2356,451 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     const loanPaid = Math.min(loanTotal, loanDeposit + loanRepaymentsSum);
     const loanRemaining = Math.max(0, loanTotal - loanPaid);
 
+    const statusBadgeClass =
+      docType === 'delivery'
+        ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
+        : docType === 'proforma'
+        ? 'text-blue-800 bg-blue-50 border-blue-300'
+        : order.paymentStatus === 'Paid' || order.status === 'Delivered'
+        ? 'text-emerald-800 bg-emerald-50 border-emerald-300'
+        : 'text-amber-800 bg-amber-50 border-amber-300';
+
+    const statusBadgeText =
+      docType === 'delivery'
+        ? 'DISPATCHED'
+        : docType === 'proforma'
+        ? 'PROFORMA'
+        : (order.paymentStatus || order.status || 'Pending').toUpperCase();
+
     return (
       <div
         ref={assignRef}
-        className="invoice-80mm-page font-mono leading-tight bg-white text-black p-4 shadow-2xl border-0 w-full max-w-[340px] text-[11px]"
-        style={{
-          backgroundColor: '#ffffff',
-          color: '#000000',
-          fontFamily: "'Courier Prime', Consolas, 'Courier New', 'Roboto Mono', Monaco, monospace",
-          fontWeight: 700,
-          textRendering: 'optimizeLegibility',
-        }}
+        className="invoice-80mm-page font-sans leading-snug bg-white text-slate-900 p-3 shadow-2xl border-0 w-full max-w-[340px] text-[10px] space-y-2.5"
+        style={{ backgroundColor: '#ffffff' }}
       >
-        {/* Company Info Header */}
-        <div className="text-center space-y-1 pb-2 border-b-2 border-black">
-          <div className="flex items-center justify-center mx-auto mb-1">
+        {/* Company Info & Document Header */}
+        <div className="pb-2 border-b-2 border-slate-900 space-y-2">
+          <div className="flex items-center gap-2.5">
             <img
               src={BRAND_LOGO_URL}
               alt={storeSettings?.storeName || 'Genuine Electronics'}
-              className="h-8 w-auto max-w-[120px] object-contain filter grayscale contrast-200"
+              className="h-9 w-auto max-w-[92px] object-contain shrink-0"
               referrerPolicy="no-referrer"
               crossOrigin="anonymous"
             />
-          </div>
-          <h2 className="font-black text-sm tracking-normal uppercase text-black">
-            {storeSettings?.storeName || 'GENUINE ELECTRONICS'}
-          </h2>
-          <div className="text-[11px] font-black uppercase tracking-wider text-black border-y border-black py-0.5 my-0.5">
-            {docBadgeLabel}
-          </div>
-          <p className="text-[10px] text-black font-bold leading-tight">
-            {storeSettings?.address || 'Kariakoo, Dar es Salaam Tanzania'}
-          </p>
-          <p className="text-[10px] text-black font-black">
-            TEL: {storeSettings?.phone || '+255 768 929 203'}
-          </p>
-          {storeSettings?.email && (
-            <p className="text-[9.5px] text-black font-bold">{storeSettings.email}</p>
-          )}
-          {(storeSettings?.tin || storeSettings?.vrn) && (
-            <div className="text-[9.5px] font-black text-black pt-0.5">
-              {storeSettings?.tin ? `TIN: ${storeSettings.tin}` : ''}
-              {storeSettings?.tin && storeSettings?.vrn ? ' | ' : ''}
-              {storeSettings?.vrn ? `VRN: ${storeSettings.vrn}` : ''}
+            <div className="min-w-0 flex-1">
+              <h2 className="font-black text-xs tracking-tight uppercase text-slate-900 flex items-center gap-1 leading-tight">
+                <span className="truncate">{storeSettings?.storeName || 'GENUINE ELECTRONICS'}</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+              </h2>
+              <p className="text-[8.5px] text-slate-600 font-bold uppercase tracking-wider leading-tight">
+                Authorized Technology Retailer
+              </p>
+              <p className="text-[9px] text-slate-700 leading-tight mt-0.5 truncate">
+                {storeSettings?.address || 'Kariakoo, Dar es Salaam Tanzania'}
+              </p>
+              <p className="text-[9px] text-slate-700 font-semibold leading-tight">
+                Tel: {storeSettings?.phone || '+255 768 929 203'}
+              </p>
+              {(storeSettings?.tin || storeSettings?.vrn) && (
+                <p className="text-[8.5px] font-mono text-slate-600 leading-tight">
+                  {storeSettings?.tin ? `TIN: ${storeSettings.tin}` : ''}
+                  {storeSettings?.tin && storeSettings?.vrn ? ' | ' : ''}
+                  {storeSettings?.vrn ? `VRN: ${storeSettings.vrn}` : ''}
+                </p>
+              )}
             </div>
-          )}
+          </div>
+
+          <div className="bg-slate-50 px-2.5 py-2 rounded-xl border border-slate-300 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className={`inline-block px-2 py-0.5 rounded border text-[8.5px] font-black uppercase tracking-wider ${docBadgeClass}`}>
+                {docBadgeLabel}
+              </span>
+              <p className="text-xs font-black text-slate-900 font-mono tracking-tight mt-0.5">
+                {currentDocRef}
+              </p>
+            </div>
+            <div className="text-right text-[9px] text-slate-700 space-y-0.5 shrink-0">
+              <p>
+                <span className="font-semibold text-slate-500">Date:</span>{' '}
+                <strong className="text-slate-900">{orderDate}</strong>
+              </p>
+              {docType === 'proforma' && quotationValidUntil && (
+                <p>
+                  <span className="font-semibold text-slate-500">Valid:</span>{' '}
+                  <strong className="text-slate-900">{quotationValidUntil}</strong>
+                </p>
+              )}
+              {docType !== 'delivery' && includeVat && activeVatPercentage > 0 && calculatedTax > 0 && (
+                <p className="font-bold text-emerald-700">
+                  VAT {activeVatPercentage}% Incl.
+                </p>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Document & Customer Info (Only Important Info) */}
-        <div className="space-y-1 py-2 border-b-2 border-dashed border-black text-[10.5px] text-black font-bold">
-          <div className="flex justify-between gap-2">
-            <span>DOC REF:</span>
-            <span className="font-black">{currentDocRef}</span>
-          </div>
-          <div className="flex justify-between gap-2">
-            <span>DATE:</span>
-            <span className="font-black">{orderDate}</span>
-          </div>
-          {docType === 'proforma' && quotationValidUntil && (
-            <div className="flex justify-between gap-2">
-              <span>VALID UNTIL:</span>
-              <span className="font-black">{quotationValidUntil}</span>
-            </div>
-          )}
-          <div className="flex justify-between gap-2 pt-1 border-t border-black">
-            <span className="font-black shrink-0">CUSTOMER:</span>
-            <span className="font-black text-right break-words">
-              {order.customerName || 'Walk-in Customer'}
+        {/* Customer Info Card */}
+        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-300 space-y-1 text-[9.5px]">
+          <div className="flex items-center justify-between gap-2 pb-1 border-b border-slate-200">
+            <span className="text-[9px] font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1">
+              {docType === 'delivery' ? (
+                <>
+                  <Truck className="w-3 h-3 text-emerald-700" />
+                  DELIVER TO
+                </>
+              ) : (
+                <>
+                  <Building2 className="w-3 h-3 text-blue-700" />
+                  {docType === 'proforma' ? 'QUOTED TO' : 'BILL TO / CUSTOMER'}
+                </>
+              )}
+            </span>
+            <span className={`text-[8px] font-black px-1.5 py-0.5 rounded border uppercase ${statusBadgeClass}`}>
+              {statusBadgeText}
             </span>
           </div>
-          {customerPhone && (
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">PHONE:</span>
-              <span className="font-black text-right">{customerPhone}</span>
-            </div>
-          )}
-          {docType !== 'delivery' && order.customerTin && (
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">BUYER TIN:</span>
-              <span className="font-black text-right">{order.customerTin}</span>
-            </div>
-          )}
-          {order.shippingAddress && (
-            <div className="flex justify-between gap-2">
-              <span className="shrink-0">ADDRESS:</span>
-              <span className="font-bold text-right break-words max-w-[205px]">
-                {order.shippingAddress}{order.city ? `, ${order.city}` : ''}
+
+          <p className="font-bold text-slate-900 text-[11px] leading-tight">
+            {order.customerName || 'Walk-in Customer'}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[9.5px] text-slate-700">
+            {customerPhone && (
+              <span>
+                <span className="font-semibold text-slate-500">Phone:</span>{' '}
+                <strong className="text-slate-900">{customerPhone}</strong>
               </span>
-            </div>
-          )}
-        </div>
-
-        {/* Simplified Items (Only Important Info) */}
-        <div className="py-2 border-b-2 border-dashed border-black space-y-1.5">
-          <div className="flex justify-between font-black text-[10px] text-black border-b-2 border-black pb-0.5 uppercase">
-            <span>ITEM</span>
-            <span>{docType === 'delivery' ? 'QTY' : 'AMOUNT (TZS)'}</span>
+            )}
+            {docType !== 'delivery' && order.customerTin && (
+              <span className="font-mono">
+                <span className="font-sans font-semibold text-slate-500">TIN:</span>{' '}
+                <strong className="text-slate-900">{order.customerTin}</strong>
+              </span>
+            )}
           </div>
-          {orderItems.length > 0 ? (
-            orderItems.map((item, idx) => {
-              const unitPrice = item.price || item.product?.price || 0;
-              const qty = item.quantity || 1;
-              const lineTotal = unitPrice * qty;
-              return (
-                <div key={idx} className="space-y-0.5 border-b border-dotted border-black/35 pb-1 last:border-b-0">
-                  <div className="text-[11px] text-black font-black leading-snug">
-                    {idx + 1}. {getItemName(item)}
-                    {docType !== 'delivery' && taxAnalysis.isMixed && includeVat && activeVatPercentage > 0 && (
-                      <span className="ml-1 text-[8.5px] border border-black px-1 font-black uppercase">
-                        {item.product?.isVatInclusive !== false ? 'VAT' : 'EXEMPT'}
-                      </span>
-                    )}
-                  </div>
-                  {docType === 'delivery' ? (
-                    <div className="flex justify-between text-[10px] font-extrabold pl-2">
-                      <span>Dispatched Qty</span>
-                      <span className="font-black">{qty} Unit{qty > 1 ? 's' : ''}</span>
-                    </div>
-                  ) : (
-                    <div className="flex justify-between text-[10.5px] text-black font-extrabold pl-2">
-                      <span>{qty} x {formatTZS(unitPrice)}</span>
-                      <span className="font-black">{formatTZS(lineTotal)}</span>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          ) : (
-            <div className="text-center py-2 text-[10px] text-black/70">No items listed.</div>
+
+          {order.shippingAddress && (
+            <p className="text-[9px] text-slate-700 leading-snug">
+              <span className="font-semibold text-slate-500">Address:</span>{' '}
+              {order.shippingAddress}{order.city ? `, ${order.city}` : ''}
+            </p>
           )}
         </div>
 
-        {/* Totals Section */}
+        {/* Structured Items Table */}
+        <div className="border-2 border-slate-900 rounded-xl overflow-hidden">
+          <table className="w-full text-left border-collapse text-[9px]">
+            <thead>
+              <tr className="bg-slate-100 text-slate-900 border-b-2 border-slate-900 font-black uppercase text-[8.5px]">
+                {docType === 'delivery' ? (
+                  <>
+                    <th className="px-1.5 py-1.5 w-5 text-center">#</th>
+                    <th className="px-1.5 py-1.5">Item Description</th>
+                    <th className="px-1.5 py-1.5 text-center w-12">Qty</th>
+                    <th className="px-1.5 py-1.5 text-center w-14">Status</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="px-1 py-1.5 w-5 text-center">#</th>
+                    <th className="px-1.5 py-1.5">Item</th>
+                    <th className="px-1 py-1.5 text-center w-7">Qty</th>
+                    <th className="px-1.5 py-1.5 text-right">Unit</th>
+                    <th className="px-1.5 py-1.5 text-right">Total (TZS)</th>
+                  </>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {orderItems.length > 0 ? (
+                orderItems.map((item, idx) => {
+                  const unitPrice = item.price || item.product?.price || 0;
+                  const qty = item.quantity || 1;
+                  const lineTotal = unitPrice * qty;
+                  return (
+                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
+                      {docType === 'delivery' ? (
+                        <>
+                          <td className="px-1.5 py-1.5 text-center font-bold text-slate-500 align-top">
+                            {idx + 1}
+                          </td>
+                          <td className="px-1.5 py-1.5 font-bold text-slate-900 leading-tight align-top">
+                            {getItemName(item)}
+                          </td>
+                          <td className="px-1.5 py-1.5 text-center font-black text-slate-900 align-top whitespace-nowrap">
+                            {qty} Unit{qty > 1 ? 's' : ''}
+                          </td>
+                          <td className="px-1.5 py-1.5 text-center align-top">
+                            <span className="inline-block text-[7.5px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-300 px-1 py-0.5 rounded">
+                              Intact
+                            </span>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-1 py-1.5 text-center font-bold text-slate-500 align-top">
+                            {idx + 1}
+                          </td>
+                          <td className="px-1.5 py-1.5 align-top">
+                            <div className="font-bold text-slate-900 leading-tight">
+                              {getItemName(item)}
+                            </div>
+                            {taxAnalysis.isMixed && includeVat && activeVatPercentage > 0 && (
+                              <span
+                                className={`inline-block mt-0.5 text-[7.5px] font-extrabold px-1 rounded border ${
+                                  item.product?.isVatInclusive !== false
+                                    ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                                    : 'text-slate-700 bg-slate-100 border-slate-300'
+                                }`}
+                              >
+                                {item.product?.isVatInclusive !== false ? 'VAT' : 'EXEMPT'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-1 py-1.5 text-center font-bold text-slate-900 align-top tabular-nums">
+                            {qty}
+                          </td>
+                          <td className="px-1.5 py-1.5 text-right text-slate-700 align-top whitespace-nowrap tabular-nums text-[8.5px]">
+                            {formatTZS(unitPrice)}
+                          </td>
+                          <td className="px-1.5 py-1.5 text-right font-black text-slate-900 align-top whitespace-nowrap tabular-nums text-[8.5px]">
+                            {formatTZS(lineTotal)}
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={docType === 'delivery' ? 4 : 5} className="p-3 text-center text-slate-500 font-medium">
+                    No items listed.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Totals Summary Card */}
         {docType === 'delivery' ? (
-          <div className="py-2 border-b-2 border-dashed border-black space-y-1 text-[10.5px] font-bold">
-            <div className="flex justify-between">
-              <span>TOTAL LINE ITEMS:</span>
-              <span className="font-black">{orderItems.length}</span>
+          <div className="bg-white rounded-xl border-2 border-slate-900 overflow-hidden text-[9.5px]">
+            <div className="p-2.5 space-y-1">
+              <div className="flex justify-between text-slate-700">
+                <span className="font-medium">Total Line Items:</span>
+                <span className="font-bold text-slate-900">{orderItems.length} Lines</span>
+              </div>
+              <div className="flex justify-between text-slate-700">
+                <span className="font-medium">Total Dispatched:</span>
+                <span className="font-black text-slate-900">{totalUnits} Units</span>
+              </div>
             </div>
-            <div className="flex justify-between items-center py-1 border-y-2 border-black font-black text-xs">
-              <span>TOTAL DISPATCHED:</span>
-              <span>{totalUnits} UNITS</span>
+            <div className="flex justify-between items-center px-2.5 py-1.5 border-t-2 border-slate-900 bg-slate-50 font-black text-[10px]">
+              <span className="text-slate-900">DELIVERY STATUS:</span>
+              <span className="text-emerald-800">READY / DISPATCHED</span>
             </div>
           </div>
         ) : (
-          <div className="py-2 border-b-2 border-dashed border-black space-y-1 text-[10.5px] font-bold">
-            {includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? (
-              <>
-                <div className="flex justify-between">
-                  <span>SUBTOTAL (NET):</span>
-                  <span className="font-black">{formatTZS(calculatedSubtotal)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>VAT ({activeVatPercentage}%):</span>
-                  <span className="font-black">{formatTZS(calculatedTax)}</span>
-                </div>
-              </>
-            ) : (discountAmount > 0 || extraCostsTotal > 0 || orderExtraCosts.length > 0) ? (
-              <div className="flex justify-between">
-                <span>SUBTOTAL:</span>
-                <span className="font-black">{formatTZS(calculatedSubtotal)}</span>
-              </div>
-            ) : null}
+          <div className="space-y-2">
+            <div className="bg-white rounded-xl border-2 border-slate-900 overflow-hidden text-[9.5px]">
+              <div className="px-2.5 py-2 space-y-1">
+                {includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? (
+                  <>
+                    <div className="flex justify-between text-slate-700">
+                      <span className="font-medium">Subtotal (Excl. Tax):</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{formatTZS(calculatedSubtotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span className="font-medium">VAT ({activeVatPercentage}% Incl.):</span>
+                      <span className="font-bold text-slate-900 tabular-nums">{formatTZS(calculatedTax)}</span>
+                    </div>
+                  </>
+                ) : (discountAmount > 0 || extraCostsTotal > 0 || orderExtraCosts.length > 0) ? (
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">Subtotal:</span>
+                    <span className="font-bold text-slate-900 tabular-nums">{formatTZS(calculatedSubtotal)}</span>
+                  </div>
+                ) : null}
 
-            {discountAmount > 0 && (
-              <div className="flex justify-between">
-                <span>DISCOUNT:</span>
-                <span className="font-black">-{formatTZS(discountAmount)}</span>
-              </div>
-            )}
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span className="font-medium">Discount Applied:</span>
+                    <span className="font-bold tabular-nums">-{formatTZS(discountAmount)}</span>
+                  </div>
+                )}
 
-            {orderExtraCosts.length > 0 ? (
-              orderExtraCosts.map((cost, cIdx) => (
-                <div key={cIdx} className="flex justify-between">
-                  <span>{(cost.name || 'EXTRA').toUpperCase()}:</span>
-                  <span className="font-black">+{formatTZS(cost.amount)}</span>
-                </div>
-              ))
-            ) : extraCostsTotal > 0 ? (
-              <div className="flex justify-between">
-                <span>DELIVERY / EXTRA:</span>
-                <span className="font-black">+{formatTZS(extraCostsTotal)}</span>
+                {orderExtraCosts.length > 0 ? (
+                  orderExtraCosts.map((cost, cIdx) => (
+                    <div key={cIdx} className="flex justify-between text-slate-700">
+                      <span className="font-medium">{cost.name || 'Additional Service'}:</span>
+                      <span className="font-bold text-slate-900 tabular-nums">+{formatTZS(cost.amount)}</span>
+                    </div>
+                  ))
+                ) : extraCostsTotal > 0 ? (
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">Delivery & Handling:</span>
+                    <span className="font-bold text-slate-900 tabular-nums">+{formatTZS(extraCostsTotal)}</span>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
 
-            <div className="flex justify-between items-center py-1.5 my-1 border-y-2 border-black text-black">
-              <span className="font-black text-xs">
-                {docType === 'proforma' ? 'QUOTED TOTAL:' : 'TOTAL (TZS):'}
-              </span>
-              <span className="text-sm font-black tracking-tight">{formatTZS(grandTotal)}</span>
+              <div className="flex justify-between items-center px-2.5 py-2 border-t-2 border-slate-900 bg-slate-100 font-black text-slate-900">
+                <span className="text-[10.5px]">
+                  {docType === 'proforma' ? 'QUOTED TOTAL:' : 'GRAND TOTAL:'}
+                </span>
+                <span className="text-xs tracking-tight tabular-nums">{formatTZS(grandTotal)}</span>
+              </div>
             </div>
 
             {order.isLoan && (
-              <div className="space-y-0.5 pt-1 border-t border-black text-[10px]">
-                <div className="flex justify-between">
-                  <span>DOWN PAYMENT:</span>
-                  <span className="font-black">{formatTZS(loanDeposit)}</span>
+              <div className="p-2 bg-amber-50/90 rounded-xl border border-amber-200 text-[9.5px] space-y-1">
+                <div className="flex justify-between font-extrabold text-amber-950 border-b border-amber-200/70 pb-0.5">
+                  <span>CREDIT / INSTALLMENT SUMMARY</span>
+                  {order.loanDueDate && <span>Due: {order.loanDueDate}</span>}
                 </div>
-                <div className="flex justify-between">
-                  <span>TOTAL PAID:</span>
-                  <span className="font-black">{formatTZS(loanPaid)}</span>
+                <div className="flex justify-between text-slate-700">
+                  <span>Down Payment:</span>
+                  <strong className="text-slate-900 tabular-nums">{formatTZS(loanDeposit)}</strong>
                 </div>
-                <div className="flex justify-between font-black border-t border-dotted border-black pt-0.5">
-                  <span>BALANCE DUE:</span>
-                  <span>{formatTZS(loanRemaining)}</span>
+                <div className="flex justify-between text-slate-700">
+                  <span>Total Paid:</span>
+                  <strong className="text-emerald-800 tabular-nums">{formatTZS(loanPaid)}</strong>
                 </div>
-                {order.loanDueDate && (
-                  <div className="flex justify-between text-[9.5px]">
-                    <span>DUE DATE:</span>
-                    <span className="font-black">{order.loanDueDate}</span>
-                  </div>
-                )}
+                <div className="flex justify-between font-black border-t border-amber-200/70 pt-0.5">
+                  <span className="text-rose-900">Balance Due:</span>
+                  <span className="text-rose-900 tabular-nums">{formatTZS(loanRemaining)}</span>
+                </div>
               </div>
             )}
           </div>
         )}
 
-        {/* All Payment Options (or Simple Dispatch Sign-off for Delivery Note) */}
+        {/* All Payment Options Table (or Dispatch Sign-off for Delivery Note) */}
         {docType !== 'delivery' ? (
-          <div className="py-2 border-b-2 border-dashed border-black space-y-1.5 text-[10px]">
-            <div className="flex justify-between items-center border-b border-black pb-0.5 font-black uppercase">
-              <span>ALL PAYMENT OPTIONS</span>
-              <span className="text-[9px]">
-                {docType === 'proforma' ? 'PENDING' : (order.paymentStatus || order.status || 'Pending').toUpperCase()}
+          <div className="border border-slate-300 rounded-xl p-2 bg-slate-50 space-y-1.5 text-[9.5px]">
+            <div className="flex items-center justify-between gap-1.5 px-0.5">
+              <span className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] flex items-center gap-1">
+                <CheckCircle2 className="w-3 h-3 text-blue-700 shrink-0" />
+                ALL PAYMENT OPTIONS
+              </span>
+              <span className="text-[8px] font-black bg-blue-100 text-blue-900 border border-blue-300 px-1.5 py-0.5 rounded uppercase truncate max-w-[130px]">
+                {order.paymentMethod || 'Checkout'}
               </span>
             </div>
-            <div className="space-y-1">
-              {allActivePaymentMethods.map((method, mIdx) => {
-                const hasAcc = Boolean(method.accountNumber && method.accountNumber !== 'N/A');
-                const isSelected = selectedMethod?.id === method.id || selectedMethod?.provider === method.provider;
-                return (
-                  <div
-                    key={method.id || mIdx}
-                    className={`border-b border-dotted border-black/35 pb-1 last:border-b-0 ${isSelected ? 'font-black' : 'font-bold'}`}
-                  >
-                    <div className="flex justify-between items-start gap-1.5">
-                      <span className="font-black">
-                        • {method.provider}
-                        {isSelected ? ' ✓' : ''}
-                      </span>
-                      <span className="text-right font-mono font-black">
-                        {hasAcc ? method.accountNumber : (method.type || 'Cash')}
-                      </span>
-                    </div>
-                    {hasAcc && method.accountName && (
-                      <div className="text-[9px] pl-2.5 text-black/85">
-                        Name: {method.accountName}
-                      </div>
-                    )}
-                    {!hasAcc && method.instructions && (
-                      <div className="text-[9px] pl-2.5 text-black/85">
-                        {method.instructions}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+
+            <div className="bg-white border border-slate-300 rounded-lg overflow-hidden">
+              <table className="w-full text-left border-collapse text-[8.5px]">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-900 border-b border-slate-300 font-black uppercase text-[8px]">
+                    <th className="px-2 py-1">Channel / Provider</th>
+                    <th className="px-2 py-1 text-right">Account / Till</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {allActivePaymentMethods.map((method, mIdx) => {
+                    const hasAcc = Boolean(method.accountNumber && method.accountNumber !== 'N/A');
+                    const isSelected = selectedMethod?.id === method.id || selectedMethod?.provider === method.provider;
+                    return (
+                      <tr
+                        key={method.id || mIdx}
+                        className={isSelected ? 'bg-blue-50/70' : mIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}
+                      >
+                        <td className="px-2 py-1.5 align-top">
+                          <div className="font-extrabold text-slate-900 flex items-center gap-1">
+                            {method.type === 'Mobile Money' ? (
+                              <Smartphone className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                            ) : method.type === 'Orbi Pay' ? (
+                              <QrCode className="w-2.5 h-2.5 text-purple-600 shrink-0" />
+                            ) : (
+                              <Building2 className="w-2.5 h-2.5 text-blue-700 shrink-0" />
+                            )}
+                            <span>{method.provider}</span>
+                            {isSelected && (
+                              <span className="text-[7.5px] font-black text-blue-800 bg-blue-100 border border-blue-300 px-1 rounded">
+                                ✓
+                              </span>
+                            )}
+                          </div>
+                          {hasAcc && method.accountName && (
+                            <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
+                              {method.accountName}
+                            </div>
+                          )}
+                          {!hasAcc && method.instructions && (
+                            <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
+                              {method.instructions}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-2 py-1.5 text-right align-top font-mono font-black text-slate-900 whitespace-nowrap">
+                          {hasAcc ? method.accountNumber : (method.type || 'Cash')}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <div className="text-[9.5px] font-black pt-0.5 text-center border-t border-black/30">
-              Payment Ref: {currentDocRef}
+
+            <div className="text-[8.5px] text-slate-700 text-center pt-0.5">
+              Quote Payment Ref: <strong className="font-mono text-slate-900">{currentDocRef}</strong>
             </div>
           </div>
         ) : (
-          <div className="py-2 border-b-2 border-dashed border-black space-y-2 text-[9.5px] font-bold">
+          <div className="border border-slate-300 rounded-xl p-2.5 bg-slate-50 space-y-2 text-[9px] text-slate-700">
             <div className="flex justify-between gap-2">
-              <span>DISPATCHED BY:</span>
-              <span className="border-b border-dotted border-black flex-1 text-right">Staff</span>
+              <span className="font-semibold">Dispatched By:</span>
+              <span className="border-b border-dotted border-slate-400 flex-1 text-right font-bold text-slate-900">
+                Store Officer
+              </span>
             </div>
             <div className="flex justify-between gap-2 pt-1">
-              <span>RECEIVED BY / SIGN:</span>
-              <span className="border-b border-dotted border-black flex-1" />
+              <span className="font-semibold">Received By / Sign:</span>
+              <span className="border-b border-dotted border-slate-400 flex-1" />
             </div>
           </div>
         )}
 
-        {/* Official Stamp */}
-        {showStamp && (
-          <div className="py-2 border-b-2 border-dashed border-black flex justify-center">
-            <div className="official-stamp border-2 border-dashed border-[#0033a0] text-[#0033a0] bg-blue-50/80 p-1.5 px-3 text-center rounded-lg rotate-[-1.5deg] select-none">
-              <p className="text-[8.5px] font-black tracking-widest uppercase">
-                ★ {(storeSettings?.storeName || 'GENUINE ELECTRONICS').toUpperCase()} ★
-              </p>
-              <p className="text-[10px] font-black uppercase tracking-wider my-0.5">
-                {stampStatusTitle}
-              </p>
-              <p className="text-[8px] font-mono font-black">
-                {orderDate.toUpperCase()} • {currentDocRef}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Verification QR Code & Footer */}
-        <div className="text-center space-y-1 pt-2">
-          <div className="flex justify-center">
-            <div className="p-1 bg-white border border-black/30 inline-block">
+        {/* Verification QR, Official Stamp & Footer */}
+        <div className="pt-2 border-t-2 border-slate-900 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <div className="p-1 bg-white rounded-lg border-2 border-slate-900 shrink-0">
               <QRCodeSVG
                 value={verificationUrl}
-                size={68}
+                size={52}
                 level="M"
-                fgColor="#000000"
+                fgColor="#0f172a"
                 bgColor="#ffffff"
               />
             </div>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[8.5px] font-black uppercase text-slate-900 leading-tight">
+                SCAN TO VERIFY
+              </p>
+              <p className="text-[8px] text-slate-600 leading-tight">
+                Thank you for choosing {storeSettings?.storeName || 'Genuine Electronics'}!
+              </p>
+            </div>
           </div>
-          <p className="text-[9px] font-black uppercase">SCAN TO VERIFY INVOICE</p>
-          <p className="text-[9px] font-bold">
-            Thank you for choosing {storeSettings?.storeName || 'Genuine Electronics'}!
-          </p>
+
+          {showStamp && (
+            <div className="official-stamp border-2 border-[#0033a0] rounded-lg p-[2px] text-center text-[#0033a0] select-none rotate-[-2deg] bg-[#eff4ff]/85 shrink-0 max-w-[138px]">
+              <div className="border border-dashed border-[#0033a0]/80 rounded-[5px] px-1.5 py-1 flex flex-col items-center">
+                <span className="text-[6.5px] font-black uppercase tracking-wider leading-tight text-[#0033a0]">
+                  ★ {(storeSettings?.storeName || 'GENUINE ELECTRONICS').toUpperCase()} ★
+                </span>
+                <div className="w-full border-y border-[#0033a0] bg-[#0033a0]/[0.07] py-0.5 my-0.5 px-1">
+                  <span className="text-[8px] font-black uppercase tracking-wider text-[#002270] block leading-tight">
+                    {stampStatusTitle}
+                  </span>
+                </div>
+                <span className="text-[6.5px] font-mono font-bold text-[#002880] leading-tight">
+                  {orderDate.toUpperCase()}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -2701,12 +2838,6 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             background: #ffffff !important;
           }
 
-          .ge-invoice-print-portal .invoice-80mm-page,
-          .ge-invoice-print-portal .invoice-80mm-page * {
-            color: #000000 !important;
-            border-color: #000000 !important;
-          }
-
           .ge-invoice-print-portal .invoice-80mm-page .official-stamp,
           .ge-invoice-print-portal .invoice-80mm-page .official-stamp * {
             color: #0033a0 !important;
@@ -2724,8 +2855,10 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             border: none !important;
             border-radius: 0 !important;
             background: #ffffff !important;
-            font-size: 11px !important;
-            line-height: 1.25 !important;
+            font-size: 10px !important;
+            line-height: 1.3 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
 
           .ge-invoice-print-portal .invoice-a4-page {

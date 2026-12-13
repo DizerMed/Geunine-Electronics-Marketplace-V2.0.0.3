@@ -1,6 +1,6 @@
-const CACHE_STATIC_NAME = 'genuine-static-v9';
-const CACHE_DATA_NAME = 'genuine-data-v9';
-const CACHE_IMAGES_NAME = 'genuine-images-v9';
+const CACHE_STATIC_NAME = 'genuine-static-v10';
+const CACHE_DATA_NAME = 'genuine-data-v10';
+const CACHE_IMAGES_NAME = 'genuine-images-v10';
 
 const STATIC_PRECACHE_ASSETS = [
   '/',

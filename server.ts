@@ -2,7 +2,15 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+import dns from "dns";
 import { createServer as createViteServer } from "vite";
+
+// Prefer IPv4 to avoid Node fetch/Undici stalls on hosts or ISPs with degraded IPv6 routing
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // Ignore if unsupported in runtime
+}
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import multer from "multer";
 import cookieParser from "cookie-parser";
@@ -1796,85 +1804,93 @@ app.post('/api/auth/login', async (req, res) => {
     const isAdmin = cleanEmail === 'admin@genuine-electronics.com';
     const supabase = getSupabaseAdmin();
 
-    if (supabase && isSupabaseAvailable()) {
-      try {
-        const { data, error }: any = await withTimeout(
-          supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password
-          }),
-          5000
-        );
+    let supabaseAttemptedButUnavailable = false;
 
-        if (!error && data?.user) {
-          markSupabaseSuccess();
-          // Query staff table to check if user has staff role/permissions
-          let role = isAdmin ? 'admin' : (data.user.user_metadata?.role || 'customer');
-          let staffMember: any = null;
+    if (supabase) {
+      if (!isSupabaseAvailable()) {
+        supabaseAttemptedButUnavailable = true;
+      } else {
+        try {
+          const { data, error }: any = await withTimeout(
+            supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password
+            }),
+            12000
+          );
 
-          try {
-            const { data: staffData }: any = await withTimeout(
-              supabase.from('staff').select('*').eq('email', cleanEmail).maybeSingle(),
-              2500
-            );
-            if (staffData) {
-              staffMember = staffData;
-              if (!isAdmin) role = staffData.role || 'Staff';
-            }
-          } catch (_) {}
+          if (!error && data?.user) {
+            markSupabaseSuccess();
+            // Query staff table to check if user has staff role/permissions
+            let role = isAdmin ? 'admin' : (data.user.user_metadata?.role || 'customer');
+            let staffMember: any = null;
 
-          if (!staffMember && memoryStore['staff']) {
-            const localStaff = Object.values(memoryStore['staff']).find((s: any) => s.email?.toLowerCase() === cleanEmail);
-            if (localStaff) {
-              staffMember = localStaff;
-              if (!isAdmin) role = localStaff.role || 'Staff';
-            }
-          }
-
-          if (staffMember && (staffMember.status === 'Inactive' || staffMember.status === 'Suspended')) {
-            return res.status(403).json({ error: 'This staff account has been deactivated. Please contact the administrator.' });
-          }
-
-          const displayName = staffMember?.name || data.user.user_metadata?.full_name || cleanEmail.split('@')[0];
-
-          const permissions = staffMember?.permissions || (isAdmin ? ['ALL'] : []);
-          const serverToken = issueAuthSessionToken({
-            id: data.user.id,
-            email: cleanEmail,
-            role,
-            permissions
-          });
-
-          return res.json({
-            user: {
-              id: data.user.id,
-              email: data.user.email,
-              role,
-              displayName,
-              permissions,
-              user_metadata: {
-                ...data.user.user_metadata,
-                role,
-                full_name: displayName
+            try {
+              const { data: staffData }: any = await withTimeout(
+                supabase.from('staff').select('*').eq('email', cleanEmail).maybeSingle(),
+                3500
+              );
+              if (staffData) {
+                staffMember = staffData;
+                if (!isAdmin) role = staffData.role || 'Staff';
               }
-            },
-            session: data.session,
-            token: serverToken
-          });
-        } else if (error) {
-          const errMsg = String(error.message || '').toLowerCase();
-          const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
-          if (isTransient) {
-            markSupabaseFailure(error.message);
-          } else {
-            const hasLocalAccount = Boolean(memoryStore['auth_users'] && memoryStore['auth_users'][cleanEmail]);
-            if (!hasLocalAccount) {
-              return res.status(401).json({ error: error.message || 'Invalid email or password.' });
+            } catch (_) {}
+
+            if (!staffMember && memoryStore['staff']) {
+              const localStaff = Object.values(memoryStore['staff']).find((s: any) => s.email?.toLowerCase() === cleanEmail);
+              if (localStaff) {
+                staffMember = localStaff;
+                if (!isAdmin) role = localStaff.role || 'Staff';
+              }
+            }
+
+            if (staffMember && (staffMember.status === 'Inactive' || staffMember.status === 'Suspended')) {
+              return res.status(403).json({ error: 'This staff account has been deactivated. Please contact the administrator.' });
+            }
+
+            const displayName = staffMember?.name || data.user.user_metadata?.full_name || cleanEmail.split('@')[0];
+
+            const permissions = staffMember?.permissions || (isAdmin ? ['ALL'] : []);
+            const serverToken = issueAuthSessionToken({
+              id: data.user.id,
+              email: cleanEmail,
+              role,
+              permissions
+            });
+
+            return res.json({
+              user: {
+                id: data.user.id,
+                email: data.user.email,
+                role,
+                displayName,
+                permissions,
+                user_metadata: {
+                  ...data.user.user_metadata,
+                  role,
+                  full_name: displayName
+                }
+              },
+              session: data.session,
+              token: serverToken
+            });
+          } else if (error) {
+            const errMsg = String(error.message || '').toLowerCase();
+            const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
+            if (isTransient) {
+              supabaseAttemptedButUnavailable = true;
+              markSupabaseFailure(error.message);
+            } else {
+              const hasLocalAccount = Boolean(memoryStore['auth_users'] && memoryStore['auth_users'][cleanEmail]);
+              if (!hasLocalAccount) {
+                return res.status(401).json({ error: error.message || 'Invalid email or password.' });
+              }
             }
           }
+        } catch (supaErr: any) {
+          supabaseAttemptedButUnavailable = true;
+          markSupabaseFailure(supaErr?.message || 'Auth login timeout');
         }
-      } catch (supaErr: any) {
-        markSupabaseFailure(supaErr?.message || 'Auth login timeout');
       }
     }
 
@@ -1899,9 +1915,21 @@ app.post('/api/auth/login', async (req, res) => {
 
     if (existingAuth) {
       if (existingAuth.password !== password) {
+        if (supabaseAttemptedButUnavailable) {
+          return res.status(503).json({
+            error: 'Authentication server connection timed out. Retrying direct sign-in...',
+            transient: true
+          });
+        }
         return res.status(401).json({ error: 'Invalid password. Please check your credentials.' });
       }
     } else {
+      if (supabaseAttemptedButUnavailable) {
+        return res.status(503).json({
+          error: 'Authentication server connection timed out. Retrying direct sign-in...',
+          transient: true
+        });
+      }
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
 
@@ -1953,7 +1981,13 @@ app.post('/api/auth/signup', async (req, res) => {
 
     let createdId = `usr_${Date.now()}`;
 
-    if (supabase && isSupabaseAvailable()) {
+    if (supabase) {
+      if (!isSupabaseAvailable()) {
+        return res.status(503).json({
+          error: 'Cloud authentication temporarily unreachable. Retrying direct signup...',
+          transient: true
+        });
+      }
       try {
         const { data, error }: any = await withTimeout(
           supabase.auth.admin.createUser({
@@ -1962,7 +1996,7 @@ app.post('/api/auth/signup', async (req, res) => {
             email_confirm: true,
             user_metadata: { full_name: cleanName, role }
           }),
-          5000
+          12000
         );
 
         if (!error && data?.user) {
@@ -1979,7 +2013,7 @@ app.post('/api/auth/signup', async (req, res) => {
                 created_at: new Date().toISOString(),
                 updated_at: new Date().toISOString()
               }),
-              2500
+              3500
             );
           } catch (_) {}
 
@@ -2005,12 +2039,20 @@ app.post('/api/auth/signup', async (req, res) => {
           const isTransient = (error.status && error.status >= 500) || errMsg.includes('fetch') || errMsg.includes('timeout') || errMsg.includes('network');
           if (isTransient) {
             markSupabaseFailure(error.message);
+            return res.status(503).json({
+              error: 'Cloud authentication temporarily unreachable. Retrying direct signup...',
+              transient: true
+            });
           } else {
             return res.status(400).json({ error: error.message || 'Failed to create account in Supabase.' });
           }
         }
       } catch (supaErr: any) {
         markSupabaseFailure(supaErr?.message || 'Auth signup timeout');
+        return res.status(503).json({
+          error: 'Cloud authentication timed out. Retrying direct signup...',
+          transient: true
+        });
       }
     }
 
@@ -7927,11 +7969,30 @@ async function startServer() {
     console.log('Vite middleware mounted.');
   } else {
     console.log('--- STARTING PRODUCTION SERVER ---');
-    app.use(express.static(distPath));
+    app.use(express.static(distPath, {
+      setHeaders: (res, filePath) => {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (
+          normalized.endsWith('/sw.js') ||
+          normalized.endsWith('/index.html') ||
+          normalized.endsWith('/manifest.json')
+        ) {
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+        } else if (normalized.includes('/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      }
+    }));
     app.get('*', async (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/static/') || req.path.includes('.')) {
         return next();
       }
+
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
 
       try {
         const renderedHtml = await renderSSRPage(req, distPath);

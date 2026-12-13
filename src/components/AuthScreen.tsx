@@ -13,7 +13,7 @@ interface AuthScreenProps {
 type AuthMode = 'signin' | 'signup' | 'forgot_password';
 type ResetMethod = 'direct' | 'email';
 
-async function fetchAuthWithTimeout(url: string, options: RequestInit, timeoutMs: number = 10000): Promise<Response> {
+async function fetchAuthWithTimeout(url: string, options: RequestInit, timeoutMs: number = 15000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -23,10 +23,10 @@ async function fetchAuthWithTimeout(url: string, options: RequestInit, timeoutMs
   }
 }
 
-async function promiseWithTimeout<T>(promise: Promise<T> | PromiseLike<T>, timeoutMs: number = 8000): Promise<T> {
+async function promiseWithTimeout<T>(promise: Promise<T> | PromiseLike<T>, timeoutMs: number = 12000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Authentication request timed out. Please try again.')), timeoutMs);
+    timer = setTimeout(() => reject(new Error('Authentication request timed out. Please check your internet connection and try again.')), timeoutMs);
   });
   try {
     return await Promise.race([Promise.resolve(promise), timeoutPromise]);
@@ -179,7 +179,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
-        }, 10000);
+        }, 15000);
 
         const resData = await response.json().catch(() => null);
 
@@ -196,10 +196,10 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                 access_token: resData.session.access_token,
                 refresh_token: resData.session.refresh_token
               }),
-              3500
+              4500
             ).catch(() => {});
           }
-        } else if (response.status < 500 && resData?.error) {
+        } else if (response.status < 500 && !resData?.transient && resData?.error) {
           const rejectionError = new Error(resData.error);
           (rejectionError as any).isAuthRejection = true;
           throw rejectionError;
@@ -215,7 +215,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
           : (apiErr?.message || 'Unable to reach authentication server.');
       }
 
-      // Step 2: Direct client-side Supabase fallback if server was unreachable or returned 5xx
+      // Step 2: Direct client-side Supabase fallback if server was unreachable or returned 5xx/transient
       if (!authenticatedUser && isSupabaseConfigured) {
         if (mode === 'signup') {
           const { data: supaSignUp, error: supaErr } = await promiseWithTimeout(
@@ -229,7 +229,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                 }
               }
             }),
-            8000
+            12000
           );
           if (supaErr) {
             throw new Error(supaErr.message || 'Failed to create account.');
@@ -251,7 +251,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
               email: cleanEmail,
               password
             }),
-            8000
+            12000
           );
           if (supaErr) {
             throw new Error(supaErr.message || 'Invalid email or password.');

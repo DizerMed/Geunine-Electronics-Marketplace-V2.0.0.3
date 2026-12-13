@@ -3599,7 +3599,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     0
   );
 
-  const totalInventoryValue = products.reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
+  const totalInventoryValue = products
+    .filter((p) => Boolean(p.isLocalOnly || (p as any).is_local_only || (p as any).islocalonly))
+    .reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
   const recognizedOnlineRevenue = orders
     .filter(isRecognizedOrder)
     .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
@@ -3807,6 +3809,36 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     setIsProductModalOpen(true);
 
+  };
+
+  const handleOpenAddLocalStockModal = () => {
+    setEditingProduct(null);
+    setFormName('');
+    const sortedCats = [...(categories || [])].sort((a, b) => (a.sequence || 0) - (b.sequence || 0));
+    setFormCategory(sortedCats[0]?.name || 'General');
+    setFormBrand('Local Stock');
+    setFormPrice(0);
+    setFormCostPrice(0);
+    setFormOriginalPrice(0);
+    setFormWholesalePrice(0);
+    setFormIsOnOffer(false);
+    setFormIsVatInclusive(true);
+    setFormOfferEndsAt('');
+    setFormOfferTitle('LIMITED TIME OFFER');
+    setFormIsLocalOnly(true);
+    setFormStock(1);
+    setFormMinAlert(5);
+    setFormSku(`LOC-${Date.now().toString().slice(-6)}`);
+    setFormBarcode('');
+    setFormImage('');
+    setFormImages([]);
+    setFormWarranty('Store Local Warranty');
+    setFormDescription('Physical in-store local stock item (POS register only).');
+    setFormSpecs([]);
+    setFormIsFeatured(false);
+    setFormIsGenuine(true);
+    setActiveFormTab('editor');
+    setIsProductModalOpen(true);
   };
 
 
@@ -4191,6 +4223,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           offerEndsAt: formOfferEndsAt || '',
 
           offerTitle: formOfferTitle || (formIsOnOffer ? 'LIMITED TIME OFFER' : ''),
+
+          isLocalOnly: Boolean(formIsLocalOnly),
 
           stock: formStock,
 
@@ -8474,6 +8508,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
 
                       <span>Export Catalog CSV</span>
+
+                    </button>
+
+                    <button
+
+                      type="button"
+
+                      onClick={handleOpenAddLocalStockModal}
+
+                      title="Add new Offline / Local Stock item for POS & Inventory Valuation"
+
+                      className="bg-amber-500 hover:bg-amber-600 text-slate-950 px-4 py-2.5 rounded-xl font-bold text-sm shadow-lg shadow-amber-500/20 flex items-center gap-2 transition-all cursor-pointer"
+
+                    >
+
+                      <Store className="w-4 h-4" />
+
+                      <span>Add Local Stock</span>
 
                     </button>
 
@@ -13528,9 +13580,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
               <div className="flex items-center gap-3">
 
-                <div className="p-2.5 bg-blue-600 text-white rounded-2xl shadow-lg shadow-blue-600/30">
+                <div className={`p-2.5 text-white rounded-2xl shadow-lg ${formIsLocalOnly && !editingProduct ? 'bg-amber-500 shadow-amber-500/30' : 'bg-blue-600 shadow-blue-600/30'}`}>
 
-                  <ShieldCheck className="w-6 h-6" />
+                  {formIsLocalOnly && !editingProduct ? <Store className="w-6 h-6" /> : <ShieldCheck className="w-6 h-6" />}
 
                 </div>
 
@@ -13540,13 +13592,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     <h2 className={`text-base sm:text-lg font-black tracking-tight ${textTitle}`}>
 
-                      {editingProduct ? 'Enterprise Product Specification Editor' : 'Add New Genuine Product'}
+                      {editingProduct
+                        ? 'Enterprise Product Specification Editor'
+                        : formIsLocalOnly
+                        ? 'Add New Local Stock'
+                        : 'Add New Genuine Product'}
 
                     </h2>
 
-                    <span className="bg-blue-600/10 text-blue-500 border border-blue-500/20 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full hidden sm:inline-block">
+                    <span className={`border text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full hidden sm:inline-block ${
+                      formIsLocalOnly
+                        ? 'bg-amber-500/10 text-amber-500 border-amber-500/20'
+                        : 'bg-blue-600/10 text-blue-500 border-blue-500/20'
+                    }`}>
 
-                      Enterprise Catalog Mode
+                      {formIsLocalOnly ? 'Local Stock (Offline / POS Only)' : 'Enterprise Catalog Mode'}
 
                     </span>
 

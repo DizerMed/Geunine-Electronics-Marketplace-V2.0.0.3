@@ -93,9 +93,17 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
 
   const isRecognizedOrder = (o: Order) => o.status !== "Cancelled";
 
-  const totalInventoryValue = useMemo(() => {
-    return products.reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
+  const localStockProducts = useMemo(() => {
+    return products.filter((p) => Boolean(p.isLocalOnly || (p as any).is_local_only || (p as any).islocalonly));
   }, [products]);
+
+  const totalInventoryValue = useMemo(() => {
+    return localStockProducts.reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
+  }, [localStockProducts]);
+
+  const totalLocalStockUnits = useMemo(() => {
+    return localStockProducts.reduce((sum, p) => sum + Math.max(0, Number(p.stock || 0)), 0);
+  }, [localStockProducts]);
 
   const recognizedOnlineRevenue = useMemo(() => {
     return orders
@@ -350,7 +358,7 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
 
                   </div>
 
-                  <span className={`text-xs font-medium mt-1 truncate block ${textSub}`}>{products.reduce((a, c) => a + c.stock, 0)} units in stock</span>
+                  <span className={`text-xs font-medium mt-1 truncate block ${textSub}`}>{totalLocalStockUnits} units in local stock</span>
 
                 </div>
 

@@ -34,6 +34,7 @@ export interface POSPurchasesManagerProps {
   onAddPurchase: (purchase: Purchase) => Promise<void> | void;
   onUpdatePurchase?: (purchase: Purchase) => Promise<void> | void;
   onDeletePurchase?: (purchaseId: string) => Promise<void> | void;
+  onBulkDelete?: (purchaseIds: string[]) => void;
   onUpdateProduct: (product: Product) => Promise<void> | void;
   onSwitchToRegister: () => void;
   onSwitchToPurchaseReturns?: () => void;
@@ -56,6 +57,7 @@ export const POSPurchasesManager: React.FC<POSPurchasesManagerProps> = ({
   onAddPurchase,
   onUpdatePurchase,
   onDeletePurchase,
+  onBulkDelete,
   onUpdateProduct,
   onSwitchToRegister,
   onSwitchToPurchaseReturns,
@@ -73,6 +75,7 @@ export const POSPurchasesManager: React.FC<POSPurchasesManagerProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Paid' | 'Partial' | 'Unpaid'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  const [selectedPurchaseIds, setSelectedPurchaseIds] = useState<Set<string>>(new Set());
   const [isNewPurchaseModalOpen, setIsNewPurchaseModalOpen] = useState(false);
   const [selectedPurchaseForView, setSelectedPurchaseForView] = useState<Purchase | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -616,11 +619,39 @@ export const POSPurchasesManager: React.FC<POSPurchasesManagerProps> = ({
       </div>
 
       {/* Purchases List Table */}
+      {selectedPurchaseIds.size > 0 && (
+        <div className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${isDark ? 'bg-red-950/20 border-red-900/50' : 'bg-red-50 border-red-200'}`}>
+          <span className="text-xs font-bold">{selectedPurchaseIds.size} purchases selected</span>
+          <button
+            type="button"
+            onClick={() => onBulkDelete?.(Array.from(selectedPurchaseIds))}
+            disabled={!onBulkDelete}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Protected Bulk Delete
+          </button>
+        </div>
+      )}
       <div className={`rounded-2xl border ${cardBg} border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className={`border-b ${isDark ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                <th className="py-3 px-3 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all filtered purchases"
+                    checked={filteredPurchases.length > 0 && filteredPurchases.every((purchase) => selectedPurchaseIds.has(purchase.id))}
+                    onChange={(event) => {
+                      setSelectedPurchaseIds((current) => {
+                        const next = new Set(current);
+                        filteredPurchases.forEach((purchase) => event.target.checked ? next.add(purchase.id) : next.delete(purchase.id));
+                        return next;
+                      });
+                    }}
+                  />
+                </th>
                 <th className="py-3 px-4 font-black">Purchase #</th>
                 <th className="py-3 px-4 font-black">Date & Time</th>
                 <th className="py-3 px-4 font-black">Supplier / Vendor</th>
@@ -635,7 +666,7 @@ export const POSPurchasesManager: React.FC<POSPurchasesManagerProps> = ({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {filteredPurchases.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center">
+                  <td colSpan={10} className="py-12 text-center">
                     <PackagePlus className="w-10 h-10 text-slate-400 mx-auto mb-2 opacity-50" />
                     <p className={`text-sm font-bold ${textTitle}`}>No Purchases Found</p>
                     <p className={`text-xs ${textSub} mt-0.5`}>
@@ -660,6 +691,21 @@ export const POSPurchasesManager: React.FC<POSPurchasesManagerProps> = ({
                         isDark ? 'text-slate-200' : 'text-slate-800'
                       }`}
                     >
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select purchase ${pNum}`}
+                          checked={selectedPurchaseIds.has(purchase.id)}
+                          onChange={(event) => {
+                            setSelectedPurchaseIds((current) => {
+                              const next = new Set(current);
+                              if (event.target.checked) next.add(purchase.id);
+                              else next.delete(purchase.id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
                       <td className="py-3 px-4 font-mono font-black text-indigo-600 dark:text-indigo-400">
                         {pNum}
                       </td>

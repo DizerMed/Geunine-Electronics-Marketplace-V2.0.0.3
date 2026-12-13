@@ -32,6 +32,7 @@ export interface POSPurchaseReturnsManagerProps {
   onAddPurchaseReturn: (ret: PurchaseReturn) => Promise<void> | void;
   onUpdatePurchaseReturn?: (ret: PurchaseReturn) => Promise<void> | void;
   onDeletePurchaseReturn?: (returnId: string) => Promise<void> | void;
+  onBulkDelete?: (returnIds: string[]) => void;
   onUpdateProduct: (product: Product) => Promise<void> | void;
   onSwitchToPurchases?: () => void;
   isDark: boolean;
@@ -54,6 +55,7 @@ export const POSPurchaseReturnsManager: React.FC<POSPurchaseReturnsManagerProps>
   onAddPurchaseReturn,
   onUpdatePurchaseReturn,
   onDeletePurchaseReturn,
+  onBulkDelete,
   onUpdateProduct,
   onSwitchToPurchases,
   isDark,
@@ -70,6 +72,7 @@ export const POSPurchaseReturnsManager: React.FC<POSPurchaseReturnsManagerProps>
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'Refunded' | 'Credit Note' | 'Pending'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  const [selectedReturnIds, setSelectedReturnIds] = useState<Set<string>>(new Set());
   const [isNewReturnModalOpen, setIsNewReturnModalOpen] = useState(false);
   const [selectedReturnForView, setSelectedReturnForView] = useState<PurchaseReturn | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -587,11 +590,39 @@ export const POSPurchaseReturnsManager: React.FC<POSPurchaseReturnsManagerProps>
       </div>
 
       {/* Returns List Table */}
+      {selectedReturnIds.size > 0 && (
+        <div className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${isDark ? 'bg-red-950/20 border-red-900/50' : 'bg-red-50 border-red-200'}`}>
+          <span className="text-xs font-bold">{selectedReturnIds.size} purchase returns selected</span>
+          <button
+            type="button"
+            onClick={() => onBulkDelete?.(Array.from(selectedReturnIds))}
+            disabled={!onBulkDelete}
+            className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Protected Bulk Delete
+          </button>
+        </div>
+      )}
       <div className={`rounded-2xl border ${cardBg} border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className={`border-b ${isDark ? 'bg-slate-900/60 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                <th className="py-3 px-3 text-center">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all filtered purchase returns"
+                    checked={filteredReturns.length > 0 && filteredReturns.every((ret) => selectedReturnIds.has(ret.id))}
+                    onChange={(event) => {
+                      setSelectedReturnIds((current) => {
+                        const next = new Set(current);
+                        filteredReturns.forEach((ret) => event.target.checked ? next.add(ret.id) : next.delete(ret.id));
+                        return next;
+                      });
+                    }}
+                  />
+                </th>
                 <th className="py-3 px-4 font-black">Debit Note #</th>
                 <th className="py-3 px-4 font-black">Date & Time</th>
                 <th className="py-3 px-4 font-black">Supplier</th>
@@ -606,7 +637,7 @@ export const POSPurchaseReturnsManager: React.FC<POSPurchaseReturnsManagerProps>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {filteredReturns.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center">
+                  <td colSpan={10} className="py-12 text-center">
                     <RotateCcw className="w-10 h-10 text-slate-400 mx-auto mb-2 opacity-50" />
                     <p className={`text-sm font-bold ${textTitle}`}>No Purchase Returns Found</p>
                     <p className={`text-xs ${textSub} mt-0.5`}>
@@ -631,6 +662,21 @@ export const POSPurchaseReturnsManager: React.FC<POSPurchaseReturnsManagerProps>
                         isDark ? 'text-slate-200' : 'text-slate-800'
                       }`}
                     >
+                      <td className="py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select purchase return ${rNum}`}
+                          checked={selectedReturnIds.has(ret.id)}
+                          onChange={(event) => {
+                            setSelectedReturnIds((current) => {
+                              const next = new Set(current);
+                              if (event.target.checked) next.add(ret.id);
+                              else next.delete(ret.id);
+                              return next;
+                            });
+                          }}
+                        />
+                      </td>
                       <td className="py-3 px-4 font-mono font-black text-amber-600 dark:text-amber-400">
                         {rNum}
                       </td>

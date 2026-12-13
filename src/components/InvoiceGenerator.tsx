@@ -135,11 +135,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   const [invoiceValidUntil, setInvoiceValidUntil] = useState<string>(() => {
     if ((order as any).validUntil) return (order as any).validUntil;
     if ((order as any).quotationExpiryDate) return (order as any).quotationExpiryDate;
-    if ((order as any).dueDate) return (order as any).dueDate;
-    if ((order as any).loanDueDate) return (order as any).loanDueDate;
-    const d = new Date();
-    d.setDate(d.getDate() + 14);
-    return d.toISOString().slice(0, 10);
+    return '';
   });
 
   const [isEditingDate, setIsEditingDate] = useState(false);
@@ -1509,7 +1505,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                     className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-900 focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
-                {docType === 'proforma' && (
+                {docType === 'proforma' && invoiceValidUntil && (
                   <div>
                     <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
                       Quotation Validity / Expiry
@@ -2233,7 +2229,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             {docType === 'tax'
               ? (includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? 'Commercial Electronic Tax Invoice' : 'Commercial Electronic Sales Invoice')
               : docType === 'proforma'
-              ? 'Official Proforma Quotation Document (Valid for 14 Days)'
+              ? quotationValidUntil
+                ? `Official Proforma Quotation Document (Valid Until ${quotationValidUntil})`
+                : 'Official Proforma Quotation Document'
               : 'Official Consignment & Delivery Manifest'}
           </p>
         </div>
@@ -2980,7 +2978,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                   : docType === 'tax'
                   ? (includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? `Commercial Tax Invoice (${activeVatPercentage}% VAT Included)` : 'Commercial Sales Invoice')
                   : docType === 'proforma'
-                  ? 'Formal Price Quotation & Proforma (Valid for 14 Days)'
+                  ? quotationValidUntil
+                    ? `Formal Price Quotation & Proforma (Valid Until ${quotationValidUntil})`
+                    : 'Formal Price Quotation & Proforma'
                   : 'Official Consignment Packing Slip & Delivery Verification'}
               </p>
             </div>

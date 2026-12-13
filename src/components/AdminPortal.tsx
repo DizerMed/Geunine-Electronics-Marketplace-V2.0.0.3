@@ -1755,6 +1755,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     );
   };
 
+  const handleProtectedBulkDelete = (
+    entityName: string,
+    ids: string[],
+    deleteRecord: (id: string) => Promise<void> | void
+  ) => {
+    if (!isSuperAdmin) {
+      showAlert('Admin Access Required', 'Only an Administrator can bulk delete records.', 'error');
+      return;
+    }
+    if (ids.length === 0) return;
+
+    showConfirm(
+      `Bulk Delete ${entityName}`,
+      `Are you sure you want to delete ${ids.length} selected ${entityName.toLowerCase()}? This action cannot be undone.`,
+      () => {
+        const confirmationString = `Delete All ${ids.length}`;
+        setTimeout(() => {
+          showPasswordConfirm(
+            'Confirm Deletion',
+            `Type "${confirmationString}" to permanently delete these ${ids.length} ${entityName.toLowerCase()}.`,
+            async (pass: string) => {
+              if (pass !== confirmationString) {
+                showAlert('Error', 'Confirmation string does not match.', 'error');
+                return;
+              }
+              try {
+                for (const id of ids) await deleteRecord(id);
+                showAlert('Success', `${ids.length} ${entityName.toLowerCase()} deleted.`, 'alert');
+              } catch (error) {
+                console.error(`Failed to bulk delete ${entityName.toLowerCase()}:`, error);
+                showAlert('Delete Failed', `Could not delete all selected ${entityName.toLowerCase()}.`, 'error');
+              }
+            }
+          );
+        }, 150);
+      },
+      'warning'
+    );
+  };
+
   const handleClearAllSalesAndReturnsHistory = useCallback(async () => {
     if (!isSuperAdmin) {
       showAlert('Admin Access Required', 'Only an Administrator can clear sales history, purchases, and sales return history.', 'error');
@@ -3261,6 +3301,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [posLoanGuarantorPhone, setPosLoanGuarantorPhone] = useState('');
   const [posOrderNotes, setPosOrderNotes] = useState('');
   const [posTransactionDate, setPosTransactionDate] = useState<string>('');
+  const [posQuotationExpiryEnabled, setPosQuotationExpiryEnabled] = useState(false);
+  const [posQuotationExpiryDays, setPosQuotationExpiryDays] = useState('');
   const [posViewMode, setPosViewMode] = useState<'grid' | 'inline' | 'compact'>('grid');
   const [posActivePage, setPosActivePage] = useState<'register' | 'orders'>('register');
   const [posMobileTab, setPosMobileTab] = useState<'catalog' | 'cart'>('catalog');
@@ -4433,6 +4475,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // ==========================================
   // POS PRE-SALE ORDERS & QUOTATIONS HANDLERS
   // ==========================================
+  const getPosQuotationExpiry = (quotationDate: string): { isValid: boolean; validUntil?: string } => {
+    if (!posQuotationExpiryEnabled) return { isValid: true };
+
+    const validityDays = Number(posQuotationExpiryDays);
+    if (!Number.isSafeInteger(validityDays) || validityDays < 1) {
+      showAlert('Quotation Validity Required', 'Enter a whole number of validity days, or turn off the Valid Until option.', 'warning');
+      return { isValid: false };
+    }
+
+    const expiryDate = new Date(quotationDate);
+    expiryDate.setDate(expiryDate.getDate() + validityDays);
+    if (Number.isNaN(expiryDate.getTime())) {
+      showAlert('Invalid Quotation Validity', 'The selected number of validity days is too large.', 'warning');
+      return { isValid: false };
+    }
+    return { isValid: true, validUntil: expiryDate.toISOString().slice(0, 10) };
+  };
+
   const handleSavePosPreSaleOrder = async () => {
     if (posCart.length === 0) {
       showAlert('Empty Cart', 'Please add at least one product to the POS cart to save a pre-sale order.', 'warning');
@@ -4443,16 +4503,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const quotationNum = `Q-${Math.floor(100000 + Math.random() * 900000)}`;
     const activeCashier = profile?.fullName || profile?.displayName || profile?.full_name || user?.email || 'Counter Cashier';
     const quotationDate = posTransactionDate ? new Date(posTransactionDate).toISOString() : new Date().toISOString();
-    const quotationValidUntil = (() => {
-      const d = new Date(quotationDate);
-      d.setDate(d.getDate() + 14);
-      return d.toISOString().slice(0, 10);
-    })();
+    const quotationExpiry = getPosQuotationExpiry(quotationDate);
+    if (!quotationExpiry.isValid) return;
 
     const newOrder: Order = {
       id: orderId,
       createdAt: quotationDate,
-      validUntil: quotationValidUntil,
+      ...(quotationExpiry.validUntil ? { validUntil: quotationExpiry.validUntil } : {}),
       customerName: posCustomerName.trim() || 'Counter Customer',
       customer_name: posCustomerName.trim() || 'Counter Customer',
       customerPhone: posCustomerPhone.trim() || '',
@@ -12092,6 +12149,32 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         className={`w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold border outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
                       />
                     </div>
+                    <div className="mt-2 space-y-2">
+                      <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={posQuotationExpiryEnabled}
+                          onChange={(event) => setPosQuotationExpiryEnabled(event.target.checked)}
+                          className="rounded border-slate-400 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>Include Valid Until (quotation expiration)</span>
+                      </label>
+                      {posQuotationExpiryEnabled && (
+                        <label className="block text-[10px] font-bold">
+                          <span className="block mb-1 opacity-70">Valid for (days)</span>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            required
+                            value={posQuotationExpiryDays}
+                            onChange={(event) => setPosQuotationExpiryDays(event.target.value)}
+                            placeholder="Enter number of days"
+                            className={`w-full rounded-xl px-2.5 py-1.5 text-xs font-semibold border outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
+                          />
+                        </label>
+                      )}
+                    </div>
                   </div>
 
                   {/* Complete Sale & Print Receipt Button */}
@@ -12121,11 +12204,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       onClick={() => {
                         if (posCart.length === 0 && !posLinkedOrder) return;
                         const quoteDate = posTransactionDate ? new Date(posTransactionDate).toISOString() : new Date().toISOString();
-                        const validDate = (() => {
-                          const d = new Date(quoteDate);
-                          d.setDate(d.getDate() + 14);
-                          return d.toISOString().slice(0, 10);
-                        })();
+                        const quotationExpiry = getPosQuotationExpiry(quoteDate);
+                        if (!quotationExpiry.isValid) return;
                         const proformaItems = [
                           ...(isLinkedOnlineOrder && Array.isArray(posLinkedOrder?.items)
                             ? posLinkedOrder.items.map(it => ({
@@ -12143,7 +12223,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         const dummyOrder: Order = {
                           id: isLinkedOnlineOrder && posLinkedOrder ? posLinkedOrder.id : `PRO-${Date.now().toString().slice(-6)}`,
                           createdAt: quoteDate,
-                          validUntil: validDate,
+                          ...(quotationExpiry.validUntil ? { validUntil: quotationExpiry.validUntil } : {}),
                           customerName: posCustomerName || posLinkedOrder?.customerName || 'Walk-in Customer',
                           customerEmail: posCustomerEmail || posLinkedOrder?.customerEmail || '',
                           phone: posCustomerPhone || posLinkedOrder?.customerPhone || posLinkedOrder?.phone || '',
@@ -12404,6 +12484,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             onAddPurchase={handleAddPurchase}
             onUpdatePurchase={handleUpdatePurchase}
             onDeletePurchase={handleDeletePurchase}
+            onBulkDelete={(ids) => handleProtectedBulkDelete('Purchases', ids, handleDeletePurchase)}
             onUpdateProduct={updateProduct}
             onSwitchToRegister={() => {
               setActiveTab('pos');
@@ -12434,6 +12515,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             onAddPurchaseReturn={handleAddPurchaseReturn}
             onUpdatePurchaseReturn={handleUpdatePurchaseReturn}
             onDeletePurchaseReturn={handleDeletePurchaseReturn}
+            onBulkDelete={(ids) => handleProtectedBulkDelete('Purchase Returns', ids, handleDeletePurchaseReturn)}
             onUpdateProduct={updateProduct}
             onSwitchToPurchases={() => setActiveTab('purchases')}
             isDark={isDark}
@@ -12460,6 +12542,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             onAddSaleReturn={handleAddSaleReturn}
             onUpdateSaleReturn={handleUpdateSaleReturn}
             onDeleteSaleReturn={handleDeleteSaleReturn}
+            onBulkDelete={(ids) => handleProtectedBulkDelete('Sales Returns', ids, handleDeleteSaleReturn)}
             onUpdatePOSTransaction={updatePOSTransaction}
             onUpdateProduct={updateProduct}
             onSwitchToRegister={() => {

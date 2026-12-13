@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Lock, User, ShieldCheck, LogIn, UserPlus, X, Phone, KeyRound, CheckCircle2, ArrowLeft, Sparkles, Copy, Check, AlertTriangle } from 'lucide-react';
+import { Mail, Lock, User, ShieldCheck, LogIn, UserPlus, X, Phone, KeyRound, CheckCircle2, ArrowLeft, Sparkles, Copy, Check, AlertTriangle, Eye, EyeOff } from 'lucide-react';
 import { BRAND_LOGO_URL, UserProfile } from '../types';
 import { supabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
 
@@ -48,6 +48,8 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,10 +151,14 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
 
         setSuccessMsg('Your password was successfully reset! You are being signed in...');
         if (sessionUser) {
-          localStorage.setItem('ge_user_session', JSON.stringify(sessionUser));
+          try {
+            localStorage.setItem('ge_user_session', JSON.stringify(sessionUser));
+          } catch {
+            // Private mode / restricted mobile WebView storage fallback via event detail
+          }
         }
 
-        window.dispatchEvent(new Event('auth-state-changed'));
+        window.dispatchEvent(new CustomEvent('auth-state-changed', { detail: { user: sessionUser } }));
         setTimeout(() => {
           onSuccess();
         }, 1000);
@@ -286,9 +292,13 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
       }
 
       if (authenticatedUser) {
-        localStorage.setItem('ge_user_session', JSON.stringify(authenticatedUser));
+        try {
+          localStorage.setItem('ge_user_session', JSON.stringify(authenticatedUser));
+        } catch {
+          // Private mode / restricted mobile WebView storage fallback via event detail
+        }
 
-        window.dispatchEvent(new Event('auth-state-changed'));
+        window.dispatchEvent(new CustomEvent('auth-state-changed', { detail: { user: authenticatedUser } }));
         onSuccess();
       } else {
         throw new Error('Invalid email or password. Please check your credentials and try again.');
@@ -310,15 +320,22 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
   const isDark = theme === 'dark';
 
   return (
-    <div className={`fixed inset-0 z-[120] flex items-center justify-center p-4 backdrop-blur-sm transition-colors duration-300 ${
-      isDark ? 'bg-slate-950/90' : 'bg-slate-900/40'
-    }`}>
-      <div className={`relative w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border transition-all duration-300 max-h-[92vh] flex flex-col ${
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !loading) onCancel();
+      }}
+      className={`fixed inset-0 z-[120] flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto backdrop-blur-sm transition-colors duration-300 ${
+        isDark ? 'bg-slate-950/90' : 'bg-slate-900/40'
+      }`}
+    >
+      <div className={`relative w-full max-w-md rounded-3xl shadow-2xl overflow-hidden border transition-all duration-300 max-h-[92vh] supports-[height:100dvh]:max-h-[92dvh] my-auto flex flex-col ${
         isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
       }`}>
         {/* Close Button */}
         <button 
+          type="button"
           onClick={onCancel}
+          aria-label="Close sign in"
           className={`absolute top-4 right-4 z-10 p-2 rounded-full transition-colors ${
             isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-100 text-slate-500'
           }`}
@@ -326,7 +343,7 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
           <X className="w-5 h-5" />
         </button>
 
-        <div className="flex-1 overflow-y-auto p-6 sm:p-8 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-8 custom-scrollbar">
           {/* Brand Header */}
           <div className="flex flex-col items-center mb-6 text-center">
             <div className="h-14 mb-3 flex items-center justify-center">
@@ -424,10 +441,12 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                   <input
                     type="text"
                     required
+                    autoComplete="name"
+                    autoCapitalize="words"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="John Doe"
-                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
+                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-base sm:text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
                       isDark 
                         ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500' 
                         : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-500'
@@ -451,10 +470,15 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                 <input
                   type="email"
                   required
+                  inputMode="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
+                  className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-base sm:text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
                     isDark 
                       ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500' 
                       : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-500'
@@ -478,10 +502,12 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                   <input
                     type="tel"
                     required
+                    inputMode="tel"
+                    autoComplete="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="0754 000 000 or +255..."
-                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-xs font-medium border transition-all focus:ring-2 focus:ring-amber-500/20 outline-none ${
+                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-base sm:text-xs font-medium border transition-all focus:ring-2 focus:ring-amber-500/20 outline-none ${
                       isDark 
                         ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500 focus:border-amber-500' 
                         : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-amber-500'
@@ -524,17 +550,31 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                     <Lock className="w-4 h-4" />
                   </div>
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={mode === 'forgot_password' ? 'Enter new password (min 6 chars)' : '••••••••'}
-                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
+                    className={`block w-full pl-9 pr-10 py-2.5 rounded-xl text-base sm:text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
                       isDark 
                         ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500' 
                         : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-500'
                     }`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className={`absolute inset-y-0 right-0 pr-3 flex items-center transition-colors ${
+                      isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-400 hover:text-slate-700'
+                    }`}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
             )}
@@ -552,17 +592,31 @@ export function AuthScreen({ onSuccess, onCancel, theme, sessionExpiredMessage }
                     <KeyRound className="w-4 h-4" />
                   </div>
                   <input
-                    type="password"
+                    type={showConfirmPassword ? 'text' : 'password'}
                     required
+                    autoComplete="new-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-type new password"
-                    className={`block w-full pl-9 pr-4 py-2.5 rounded-xl text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
+                    className={`block w-full pl-9 pr-10 py-2.5 rounded-xl text-base sm:text-xs font-medium border transition-all focus:ring-2 focus:ring-blue-500/20 outline-none ${
                       isDark 
                         ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500 focus:border-blue-500' 
                         : 'bg-slate-50 border-slate-200 text-slate-900 placeholder-slate-400 focus:border-blue-500'
                     }`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    className={`absolute inset-y-0 right-0 pr-3 flex items-center transition-colors ${
+                      isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-400 hover:text-slate-700'
+                    }`}
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
               </div>
             )}

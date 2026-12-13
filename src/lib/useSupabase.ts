@@ -929,6 +929,7 @@ export const clearSupabaseLocalTokens = () => {
 
 const getInitialUserSession = () => {
   try {
+    if (typeof localStorage === 'undefined') return null;
     const saved = localStorage.getItem('ge_user_session');
     return saved ? JSON.parse(saved) : null;
   } catch {
@@ -1062,14 +1063,15 @@ export function useSupabaseAuth() {
       syncAuth(null, true);
     };
 
-    const handleAuthChange = () => {
-      const localUser = getInitialUserSession();
+    const handleAuthChange = (e?: Event) => {
+      const eventUser = (e as CustomEvent)?.detail?.user;
+      const localUser = getInitialUserSession() || (eventUser && eventUser.email ? eventUser : null);
       if (!localUser || !localUser.email) {
         syncAuth(null, true);
         return;
       }
 
-      // Immediately reflect localUser so login UI never waits on Supabase lock contention
+      // Immediately reflect localUser so login UI never waits on lock contention or blocked mobile storage
       syncAuth(localUser);
 
       if (isSupabaseConfigured && !localUser.serverToken) {
@@ -1175,7 +1177,11 @@ export function useSupabaseAuth() {
         }
 
         if (!isSessionValid && getInitialUserSession()) {
-          localStorage.removeItem('ge_user_session');
+          try {
+            localStorage.removeItem('ge_user_session');
+          } catch {
+            // Ignore storage errors in restricted mobile WebViews
+          }
           clearSupabaseLocalTokens();
           setUser(null);
           setProfile(null);

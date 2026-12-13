@@ -313,7 +313,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       isDark ? 'bg-slate-950/95 border-slate-800/80 text-white shadow-md shadow-black/40' : 'bg-white/95 border-slate-200/80 text-slate-900 shadow-sm'
     }`}>
       {/* Top Bar Row */}
-      <div className="py-3 px-4 md:px-6 lg:px-10 xl:px-16 max-w-[1920px] mx-auto w-full flex items-center justify-between gap-4 md:gap-8">
+      <div className="py-2.5 sm:py-3 px-3 sm:px-4 md:px-6 lg:px-10 xl:px-16 max-w-[1920px] mx-auto w-full flex items-center justify-between gap-2 sm:gap-4 md:gap-8">
         
         {/* Brand Logo & Name */}
         <div 
@@ -381,13 +381,13 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
 
         {/* Right Actions Header Group */}
-        <div className="flex items-center gap-2 md:gap-4 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 shrink-0">
           
           {/* Install PWA Button */}
           {!isStandalone && !isPwaInstalled && (
             <button 
               onClick={() => window.dispatchEvent(new CustomEvent('open-pwa-install'))}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition-all border active:scale-95 ${
+              className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full text-xs font-bold transition-all border active:scale-95 ${
                 isDark ? 'bg-blue-950/70 hover:bg-blue-900 text-blue-300 border-blue-800/80' : 'bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 shadow-xs'
               }`}
               title={language === 'sw' ? 'Pakua App' : 'Install App'}
@@ -403,17 +403,17 @@ export const Navbar: React.FC<NavbarProps> = ({
           {onToggleTheme && (
             <button 
               onClick={onToggleTheme}
-              className={`flex items-center justify-center w-9 h-9 rounded-full opacity-80 hover:opacity-100 transition-all ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`} 
+              className={`flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full opacity-80 hover:opacity-100 transition-all ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`} 
               title="Toggle Theme"
             >
-              {clientThemeMode === 'dark' ? <Moon className="w-5 h-5 text-indigo-300" /> : clientThemeMode === 'light' ? <Sun className="w-5 h-5 text-amber-500" /> : <Monitor className="w-5 h-5 text-slate-500" />}
+              {clientThemeMode === 'dark' ? <Moon className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-300" /> : clientThemeMode === 'light' ? <Sun className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500" /> : <Monitor className="w-4 h-4 sm:w-5 sm:h-5 text-slate-500" />}
             </button>
           )}
 
           {/* Language Switcher */}
           <button 
             onClick={toggleLanguage}
-            className={`flex items-center justify-center w-9 h-9 rounded-full opacity-80 hover:opacity-100 transition-all ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`} 
+            className={`flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full opacity-80 hover:opacity-100 transition-all ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`} 
             title={t('nav.language')}
           >
             {language === 'en' ? (
@@ -451,24 +451,25 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* User Account / Profile */}
           <div ref={userMenuRef} className="relative">
             <button
+              type="button"
               onClick={() => user ? setShowUserMenu(!showUserMenu) : onLoginClick?.()}
-              className={`group flex items-center gap-2 pl-1 pr-2.5 sm:pr-3 py-1 sm:py-1.5 rounded-full transition-all border ${
+              className={`group flex items-center gap-1.5 sm:gap-2 pl-1 pr-2.5 sm:pr-3 py-1 sm:py-1.5 rounded-full transition-all border ${
                 isDark
                   ? 'bg-slate-900/80 hover:bg-slate-800 text-slate-100 border-slate-700/70 shadow-sm'
                   : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-200/90 shadow-sm active:scale-95'
               }`}
             >
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs text-white font-extrabold shadow-sm transition-transform group-hover:scale-105 ${
-                user ? 'bg-gradient-to-tr from-blue-700 to-blue-500 ring-2 ring-blue-500/20' : 'bg-slate-100 text-slate-400'
+              <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-extrabold shadow-sm transition-transform group-hover:scale-105 ${
+                user ? 'bg-gradient-to-tr from-blue-700 to-blue-500 text-white ring-2 ring-blue-500/20' : 'bg-blue-600/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400'
               }`}>
                 {user ? (
                   (profile?.displayName || profile?.fullName || profile?.full_name || user.email || 'U').charAt(0).toUpperCase()
                 ) : (
-                  <User className="w-4 h-4 text-slate-500" />
+                  <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 dark:text-blue-400" />
                 )}
               </div>
-              <div className="hidden sm:flex flex-col items-start text-left min-w-0">
-                <span className="text-[11px] font-extrabold leading-tight text-slate-900 dark:text-white truncate max-w-[90px]">
+              <div className={`${user ? 'hidden sm:flex' : 'flex'} flex-col items-start text-left min-w-0`}>
+                <span className="text-[11px] font-extrabold leading-tight text-slate-900 dark:text-white truncate max-w-[90px] whitespace-nowrap">
                   {user ? (profile?.displayName || profile?.fullName || profile?.full_name || user.email?.split('@')[0] || 'My Account') : 'Sign In'}
                 </span>
                 {user && (

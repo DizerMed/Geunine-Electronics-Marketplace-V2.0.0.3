@@ -1,6 +1,6 @@
-const CACHE_STATIC_NAME = 'genuine-static-v8';
-const CACHE_DATA_NAME = 'genuine-data-v8';
-const CACHE_IMAGES_NAME = 'genuine-images-v8';
+const CACHE_STATIC_NAME = 'genuine-static-v9';
+const CACHE_DATA_NAME = 'genuine-data-v9';
+const CACHE_IMAGES_NAME = 'genuine-images-v9';
 
 const STATIC_PRECACHE_ASSETS = [
   '/',
@@ -85,8 +85,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Ignore SSE streams, WebSockets, Supabase Realtime, and live telemetry
+  // 2. Ignore Auth endpoints, SSE streams, WebSockets, Supabase Realtime, and live telemetry
   if (
+    url.pathname.startsWith('/api/auth/') ||
     request.headers.get('Accept')?.includes('text/event-stream') ||
     request.headers.get('Upgrade') === 'websocket' ||
     url.protocol === 'ws:' ||
@@ -110,7 +111,7 @@ self.addEventListener('fetch', (event) => {
   // 4. Navigation requests (HTML SPA Routing) -> Network First with cached index.html fallback
   if (request.mode === 'navigate' || request.destination === 'document') {
     event.respondWith(
-      fetchWithTimeout(request, 3000)
+      fetchWithTimeout(request, 6000)
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
             const responseClone = networkResponse.clone();
@@ -142,7 +143,7 @@ self.addEventListener('fetch', (event) => {
 
   if (isApiData) {
     event.respondWith(
-      fetchWithTimeout(request, 3500)
+      fetchWithTimeout(request, 6000)
         .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
             const responseClone = networkResponse.clone();
@@ -189,7 +190,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 7. Static Code & Style Assets (JS, CSS, Fonts, Icons) -> Stale-While-Revalidate
+  // 7. Static Code & Style Assets (JS, CSS, Fonts, Icons) -> Network First for app bundles so mobile/PWA gets latest login fixes
   const isStaticAsset = url.pathname.startsWith('/assets/') ||
                         url.pathname.endsWith('.js') ||
                         url.pathname.endsWith('.css') ||
@@ -199,19 +200,15 @@ self.addEventListener('fetch', (event) => {
 
   if (isStaticAsset) {
     event.respondWith(
-      caches.match(request).then((cachedResponse) => {
-        const fetchPromise = fetch(request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
-              const responseClone = networkResponse.clone();
-              caches.open(CACHE_STATIC_NAME).then((cache) => cache.put(request, responseClone));
-            }
-            return networkResponse;
-          })
-          .catch(() => cachedResponse);
-
-        return cachedResponse || fetchPromise;
-      })
+      fetchWithTimeout(request, 6000)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type !== 'opaque') {
+            const responseClone = networkResponse.clone();
+            caches.open(CACHE_STATIC_NAME).then((cache) => cache.put(request, responseClone));
+          }
+          return networkResponse;
+        })
+        .catch(() => caches.match(request))
     );
     return;
   }

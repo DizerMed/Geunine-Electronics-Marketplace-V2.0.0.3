@@ -404,7 +404,11 @@ export default function App() {
   }, []);
 
   const handleAdminLogout = async () => {
-    localStorage.removeItem('ge_user_session');
+    try {
+      localStorage.removeItem('ge_user_session');
+    } catch {
+      // Ignore storage errors in restricted mobile WebViews
+    }
     clearSupabaseLocalTokens();
     setSessionExpiredNotice(null);
     setIsProfileModalOpen(false);

@@ -9,6 +9,7 @@ export interface InvoicePrintModalProps {
   autoPrint?: boolean;
   defaultIncludeVat?: boolean;
   defaultDocType?: 'tax' | 'proforma' | 'delivery';
+  defaultInvoiceFormat?: 'complete' | 'simple';
   isClientView?: boolean;
   hideTypeSwitcher?: boolean;
   onUpdateOrder?: (order: Order) => void;
@@ -21,6 +22,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
   autoPrint = false,
   defaultIncludeVat,
   defaultDocType,
+  defaultInvoiceFormat,
   isClientView = false,
   hideTypeSwitcher = false,
   onUpdateOrder,
@@ -35,6 +37,7 @@ export const InvoicePrintModal: React.FC<InvoicePrintModalProps> = ({
           autoPrint={autoPrint}
           defaultIncludeVat={defaultIncludeVat}
           defaultDocType={defaultDocType}
+          defaultInvoiceFormat={defaultInvoiceFormat}
           isClientView={isClientView}
           hideTypeSwitcher={hideTypeSwitcher}
           onUpdateOrder={onUpdateOrder}

@@ -4,7 +4,7 @@ import { Order, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings } from '.
 import {
   Printer, Download, X, CheckCircle2, ShieldCheck, Smartphone,
   Building2, QrCode, Share2, FileText, CreditCard,
-  Check, Copy, Percent, Stamp, Truck, AlertCircle, Calendar, Image as ImageIcon
+  Check, Copy, Percent, Stamp, Truck, AlertCircle, Calendar, Image as ImageIcon, Receipt
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { toCanvas } from 'html-to-image';
@@ -24,6 +24,7 @@ export interface InvoiceGeneratorProps {
   className?: string;
   defaultIncludeVat?: boolean;
   defaultDocType?: 'tax' | 'proforma' | 'delivery';
+  defaultInvoiceFormat?: 'complete' | 'simple';
   isClientView?: boolean;
   hideTypeSwitcher?: boolean;
   onUpdateOrder?: (order: Order) => void;
@@ -65,6 +66,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   className = '',
   defaultIncludeVat,
   defaultDocType = (order.paymentStatus === 'Paid' || order.status === 'Completed' ? 'tax' : 'proforma'),
+  defaultInvoiceFormat = 'complete',
   isClientView = false,
   hideTypeSwitcher = false,
   onUpdateOrder,
@@ -73,14 +75,23 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     ? (order.paymentStatus === 'Paid' || order.status === 'Completed' ? (defaultDocType || 'tax') : 'proforma')
     : defaultDocType;
   const [docType, setDocType] = useState<'tax' | 'proforma' | 'delivery'>(initialDocType);
+  const [invoiceFormat, setInvoiceFormat] = useState<'complete' | 'simple'>(
+    isClientView ? 'complete' : (defaultInvoiceFormat || 'complete')
+  );
 
   useEffect(() => {
     if (isClientView) {
       setDocType(order.paymentStatus === 'Paid' || order.status === 'Completed' ? (defaultDocType || 'tax') : 'proforma');
-    } else if (defaultDocType) {
-      setDocType(defaultDocType);
+      setInvoiceFormat('complete');
+    } else {
+      if (defaultDocType) {
+        setDocType(defaultDocType);
+      }
+      if (defaultInvoiceFormat) {
+        setInvoiceFormat(defaultInvoiceFormat);
+      }
     }
-  }, [defaultDocType, isClientView, order.paymentStatus, order.status]);
+  }, [defaultDocType, defaultInvoiceFormat, isClientView, order.paymentStatus, order.status]);
 
   const [showStamp, setShowStamp] = useState<boolean>(true);
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
@@ -94,6 +105,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   const measureRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const simplePageRef = useRef<HTMLDivElement | null>(null);
   const [previewScale, setPreviewScale] = useState<number>(1);
   const [pagePlans, setPagePlans] = useState<InvoicePagePlan[]>(() => [
     {
@@ -352,14 +364,23 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   })();
 
   const defaultPaymentMethods = [
-    { id: '1', type: 'Bank Transfer' as const, provider: 'CRDB Bank Tanzania PLC', accountName: 'Genuine Electronics Ltd', accountNumber: '0150 8829 4100', instructions: 'Transfer directly to CRDB account. Quote invoice number as reference.', isActive: true },
-    { id: '2', type: 'Mobile Money' as const, provider: 'M-Pesa / Mixx By Yas / Airtel Money', accountName: 'Genuine Electronics Ltd', accountNumber: '0768 929 203', instructions: 'Pay via Till/Lipa Namba 0768 929 203.', isActive: true },
-    { id: '3', type: 'Orbi Pay' as const, provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode/wallet tag.', isActive: true }
+    { id: '1', type: 'Bank Transfer' as const, provider: 'Bank / CRDB / NMB', accountName: 'Genuine Electronics Ltd', accountNumber: '0150 8829 4100', instructions: 'Use invoice/order ID as reference.', isActive: true },
+    { id: '2', type: 'Mobile Money' as const, provider: 'M-Pesa', accountName: 'Genuine Electronics', accountNumber: '0768 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
+    { id: '3', type: 'Mobile Money' as const, provider: 'Mixx By Yas', accountName: 'Genuine Electronics', accountNumber: '0658 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
+    { id: '4', type: 'Mobile Money' as const, provider: 'Airtel Money', accountName: 'Genuine Electronics', accountNumber: '0688 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
+    { id: '5', type: 'Mobile Money' as const, provider: 'Halotel HaloPesa', accountName: 'Genuine Electronics', accountNumber: '0628 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
+    { id: '6', type: 'Cash' as const, provider: 'Cash on Delivery', accountName: 'Cash', accountNumber: 'N/A', instructions: 'Pay cash upon delivery / counter pickup.', isActive: true },
+    { id: '7', type: 'Orbi Pay' as const, provider: 'Orbi Pay', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay wallet.', isActive: true }
   ];
 
   const availableMethods = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0)
     ? storeSettings.paymentMethods
     : defaultPaymentMethods;
+
+  const allActivePaymentMethods = useMemo(
+    () => availableMethods.filter((m) => m && m.isActive !== false),
+    [availableMethods]
+  );
 
   const selectedMethod = availableMethods.find((m) => {
     const pMethod = (order.paymentMethod || '').toLowerCase();
@@ -585,6 +606,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     computePagination,
     order,
     docType,
+    invoiceFormat,
     includeVat,
     showStamp,
     invoiceDate,
@@ -847,7 +869,122 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     }
   };
 
+  /**
+   * Captures the 80mm simplified POS invoice into a crisp thermal canvas.
+   */
+  const captureSimple80mmCanvas = async (): Promise<HTMLCanvasElement> => {
+    const simpleEl = simplePageRef.current;
+    if (!simpleEl) {
+      throw new Error('Simplified 80mm invoice preview is not ready');
+    }
+    try {
+      if (document.fonts?.ready) {
+        await document.fonts.ready;
+      }
+    } catch {}
+
+    const container = document.createElement('div');
+    container.setAttribute('aria-hidden', 'true');
+    container.style.position = 'fixed';
+    container.style.top = '0';
+    container.style.left = '-14000px';
+    container.style.width = '340px';
+    container.style.backgroundColor = '#ffffff';
+    container.style.visibility = 'visible';
+    container.style.zIndex = '-1';
+
+    const clone = simpleEl.cloneNode(true) as HTMLElement;
+    clone.style.width = '340px';
+    clone.style.maxWidth = '340px';
+    clone.style.margin = '0';
+    clone.style.boxShadow = 'none';
+    clone.style.backgroundColor = '#ffffff';
+
+    const origImages = simpleEl.querySelectorAll('img');
+    const cloneImages = clone.querySelectorAll('img');
+    origImages.forEach((origImg, idx) => {
+      const cloneImg = cloneImages[idx];
+      if (cloneImg && origImg.complete && origImg.naturalWidth > 0) {
+        try {
+          const imgCanvas = document.createElement('canvas');
+          imgCanvas.width = origImg.naturalWidth;
+          imgCanvas.height = origImg.naturalHeight;
+          const ctx = imgCanvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(origImg, 0, 0);
+            cloneImg.src = imgCanvas.toDataURL('image/png');
+          }
+        } catch {
+          cloneImg.src = origImg.src;
+        }
+      }
+    });
+
+    clone.querySelectorAll('.no-print').forEach((el) => {
+      (el as HTMLElement).style.display = 'none';
+    });
+
+    container.appendChild(clone);
+    document.body.appendChild(container);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    try {
+      return await toCanvas(clone, {
+        pixelRatio: 3,
+        width: 340,
+        backgroundColor: '#ffffff',
+        cacheBust: false,
+        skipFonts: true,
+        filter: (node) => {
+          if (node instanceof HTMLElement && node.classList.contains('no-print')) return false;
+          return true;
+        },
+      });
+    } finally {
+      if (container.parentNode) {
+        container.parentNode.removeChild(container);
+      }
+    }
+  };
+
+  const buildSimple80mmPDFDoc = (canvas: HTMLCanvasElement): jsPDF => {
+    const imgData = canvas.toDataURL('image/png', 1.0);
+    const pdfWidthMm = 80;
+    const imgHeightMm = (canvas.height * pdfWidthMm) / canvas.width;
+    const pdfHeightMm = Math.max(imgHeightMm, 60);
+
+    const pdf = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: [pdfWidthMm, pdfHeightMm],
+    });
+    pdf.addImage(imgData, 'PNG', 0, 0, pdfWidthMm, imgHeightMm, undefined, 'FAST');
+    return pdf;
+  };
+
   const handleDownloadPDF = async () => {
+    if (invoiceFormat === 'simple') {
+      setIsGeneratingPDF(true);
+      try {
+        const canvas = await captureSimple80mmCanvas();
+        const pdf = buildSimple80mmPDFDoc(canvas);
+        const filename = getCleanInvoiceFilename('pdf', '80mm');
+        try {
+          pdf.save(filename);
+        } catch {
+          const blob = pdf.output('blob');
+          triggerBlobDownload(blob, filename);
+        }
+      } catch (err) {
+        console.error('Failed to generate 80mm PDF invoice:', err);
+        customAlert('Could not generate 80mm PDF directly. Opening system print window instead.');
+        handlePrint();
+      } finally {
+        setIsGeneratingPDF(false);
+      }
+      return;
+    }
+
     if (pagePlans.length === 0) return;
     setIsGeneratingPDF(true);
 
@@ -873,6 +1010,22 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   };
 
   const handleDownloadImage = async () => {
+    if (invoiceFormat === 'simple') {
+      setIsGeneratingImage(true);
+      try {
+        const canvas = await captureSimple80mmCanvas();
+        const dataUrl = canvas.toDataURL('image/png', 1.0);
+        const filename = getCleanInvoiceFilename('png', '80mm');
+        triggerBlobDownload(dataUrl, filename);
+      } catch (err) {
+        console.error('Failed to generate 80mm PNG invoice:', err);
+        customAlert('Could not generate 80mm image file. Please try PDF export or Print.');
+      } finally {
+        setIsGeneratingImage(false);
+      }
+      return;
+    }
+
     if (pagePlans.length === 0) return;
     setIsGeneratingImage(true);
 
@@ -892,6 +1045,63 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   };
 
   const getInvoiceText = () => {
+    if (invoiceFormat === 'simple') {
+      const simpleTitle = docType === 'delivery'
+        ? 'DELIVERY NOTE'
+        : docType === 'proforma'
+        ? 'PROFORMA INVOICE'
+        : (includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? 'TAX INVOICE' : 'SALES INVOICE');
+      let msg = `🧾 *${simpleTitle} (80mm POS)*\n`;
+      msg += `*${storeSettings?.storeName || 'GENUINE ELECTRONICS'}*\n`;
+      msg += `${storeSettings?.address || 'Dar es Salaam, Tanzania'}\n`;
+      msg += `Tel: ${storeSettings?.phone || '+255 768 929 203'}\n`;
+      if (storeSettings?.tin || storeSettings?.vrn) {
+        msg += `${[storeSettings?.tin ? `TIN: ${storeSettings.tin}` : '', storeSettings?.vrn ? `VRN: ${storeSettings.vrn}` : ''].filter(Boolean).join(' | ')}\n`;
+      }
+      msg += `--------------------------------\n`;
+      msg += `Ref: ${currentDocRef} | Date: ${orderDate}\n`;
+      msg += `Customer: ${order.customerName || 'Walk-in Customer'}\n`;
+      if (order.customerPhone || order.phone) msg += `Phone: ${order.customerPhone || order.phone}\n`;
+      if (order.customerTin) msg += `Buyer TIN: ${order.customerTin}\n`;
+      msg += `--------------------------------\n*ITEMS:*\n`;
+      orderItems.forEach((item, idx) => {
+        const price = item.price || item.product?.price || 0;
+        const qty = item.quantity || 1;
+        if (docType === 'delivery') {
+          msg += `${idx + 1}. ${getItemName(item)} (x${qty})\n`;
+        } else {
+          msg += `${idx + 1}. ${getItemName(item)}\n   ${qty} x ${formatTZS(price)} = ${formatTZS(price * qty)}\n`;
+        }
+      });
+      msg += `--------------------------------\n`;
+      if (docType === 'delivery') {
+        msg += `Total Units: ${totalUnits} (${orderItems.length} items)\n`;
+      } else {
+        if (includeVat && activeVatPercentage > 0 && calculatedTax > 0) {
+          msg += `Subtotal (Net): ${formatTZS(calculatedSubtotal)}\n`;
+          msg += `VAT (${activeVatPercentage}%): ${formatTZS(calculatedTax)}\n`;
+        }
+        if (discountAmount > 0) msg += `Discount: -${formatTZS(discountAmount)}\n`;
+        msg += `💰 *TOTAL: ${formatTZS(grandTotal)}*\n`;
+        if (allActivePaymentMethods.length > 0) {
+          msg += `--------------------------------\n*PAYMENT OPTIONS:*\n`;
+          allActivePaymentMethods.forEach((m) => {
+            const acc = m.accountNumber && m.accountNumber !== 'N/A' ? ` (${m.accountNumber})` : '';
+            msg += `• ${m.provider}${acc}\n`;
+          });
+        }
+      }
+      msg += `\nVerify: ${buildInvoiceVerificationUrl({
+        orderNo: cleanOrderNo,
+        invoiceNo: currentDocRef,
+        docType,
+        totalAmount: docType === 'delivery' ? undefined : grandTotal,
+        customerName: order.customerName,
+        paymentStatus: order.paymentStatus,
+      })}`;
+      return msg;
+    }
+
     if (docType === 'delivery') {
       let msg = `📦 *OFFICIAL DELIVERY NOTE & PACKING SLIP*\n`;
       msg += `*${storeSettings?.storeName || 'Genuine Electronics Tanzania Ltd'}*\n`;
@@ -1048,6 +1258,28 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           customAlert('Invoice summary copied to clipboard!');
         }
       } else if (format === 'image') {
+        if (invoiceFormat === 'simple') {
+          const canvas = await captureSimple80mmCanvas();
+          const dataUrl = canvas.toDataURL('image/png', 1.0);
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          const fileName = getCleanInvoiceFilename('png', '80mm');
+          const file = new File([blob], fileName, { type: 'image/png' });
+          let shared = false;
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ title: documentBaseName, files: [file] });
+              shared = true;
+            } catch (err: any) {
+              if (err?.name === 'AbortError') shared = true;
+            }
+          }
+          if (!shared) {
+            triggerBlobDownload(dataUrl, fileName);
+          }
+          return;
+        }
+
         const canvases = await generateAllPageCanvases();
         if (canvases.length === 0) return;
 
@@ -1062,7 +1294,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         }
 
         let shared = false;
-        if (navigator.canShare && navigator.canShare({ files: pageFiles })) {
+        if (navigator.canShare && navigator.canShare({ files: [pageFiles[0]] }) && navigator.canShare({ files: pageFiles })) {
           try {
             await navigator.share({
               title: documentBaseName,
@@ -1105,11 +1337,16 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           }
         }
       } else if (format === 'pdf') {
-        const canvases = await generateAllPageCanvases();
-        if (canvases.length === 0) return;
-        const pdf = buildInvoicePDFDocFromCanvases(canvases);
+        const pdf = invoiceFormat === 'simple'
+          ? buildSimple80mmPDFDoc(await captureSimple80mmCanvas())
+          : await (async () => {
+              const canvases = await generateAllPageCanvases();
+              if (canvases.length === 0) return null;
+              return buildInvoicePDFDocFromCanvases(canvases);
+            })();
+        if (!pdf) return;
         const pdfBlob = pdf.output('blob');
-        const fileName = getCleanInvoiceFilename('pdf');
+        const fileName = getCleanInvoiceFilename('pdf', invoiceFormat === 'simple' ? '80mm' : undefined);
         const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
         let shared = false;
@@ -2107,13 +2344,338 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     );
   };
 
+  const renderSimple80mmInvoice = (
+    options: { assignRef?: (el: HTMLDivElement | null) => void } = {}
+  ) => {
+    const { assignRef } = options;
+    const customerPhone = order.customerPhone || order.phone || '';
+    const loanTotal = Number(order.totalAmount ?? grandTotal);
+    const loanRepayments = order.loanRepayments || [];
+    const loanRepaymentsSum = loanRepayments.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+    const loanDeposit = Number(order.downPayment ?? 0);
+    const loanPaid = Math.min(loanTotal, loanDeposit + loanRepaymentsSum);
+    const loanRemaining = Math.max(0, loanTotal - loanPaid);
+
+    return (
+      <div
+        ref={assignRef}
+        className="invoice-80mm-page font-mono leading-tight bg-white text-black p-4 shadow-2xl border-0 w-full max-w-[340px] text-[11px]"
+        style={{
+          backgroundColor: '#ffffff',
+          color: '#000000',
+          fontFamily: "'Courier Prime', Consolas, 'Courier New', 'Roboto Mono', Monaco, monospace",
+          fontWeight: 700,
+          textRendering: 'optimizeLegibility',
+        }}
+      >
+        {/* Company Info Header */}
+        <div className="text-center space-y-1 pb-2 border-b-2 border-black">
+          <div className="flex items-center justify-center mx-auto mb-1">
+            <img
+              src={BRAND_LOGO_URL}
+              alt={storeSettings?.storeName || 'Genuine Electronics'}
+              className="h-8 w-auto max-w-[120px] object-contain filter grayscale contrast-200"
+              referrerPolicy="no-referrer"
+              crossOrigin="anonymous"
+            />
+          </div>
+          <h2 className="font-black text-sm tracking-normal uppercase text-black">
+            {storeSettings?.storeName || 'GENUINE ELECTRONICS'}
+          </h2>
+          <div className="text-[11px] font-black uppercase tracking-wider text-black border-y border-black py-0.5 my-0.5">
+            {docBadgeLabel}
+          </div>
+          <p className="text-[10px] text-black font-bold leading-tight">
+            {storeSettings?.address || 'Kariakoo, Dar es Salaam Tanzania'}
+          </p>
+          <p className="text-[10px] text-black font-black">
+            TEL: {storeSettings?.phone || '+255 768 929 203'}
+          </p>
+          {storeSettings?.email && (
+            <p className="text-[9.5px] text-black font-bold">{storeSettings.email}</p>
+          )}
+          {(storeSettings?.tin || storeSettings?.vrn) && (
+            <div className="text-[9.5px] font-black text-black pt-0.5">
+              {storeSettings?.tin ? `TIN: ${storeSettings.tin}` : ''}
+              {storeSettings?.tin && storeSettings?.vrn ? ' | ' : ''}
+              {storeSettings?.vrn ? `VRN: ${storeSettings.vrn}` : ''}
+            </div>
+          )}
+        </div>
+
+        {/* Document & Customer Info (Only Important Info) */}
+        <div className="space-y-1 py-2 border-b-2 border-dashed border-black text-[10.5px] text-black font-bold">
+          <div className="flex justify-between gap-2">
+            <span>DOC REF:</span>
+            <span className="font-black">{currentDocRef}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span>DATE:</span>
+            <span className="font-black">{orderDate}</span>
+          </div>
+          {docType === 'proforma' && quotationValidUntil && (
+            <div className="flex justify-between gap-2">
+              <span>VALID UNTIL:</span>
+              <span className="font-black">{quotationValidUntil}</span>
+            </div>
+          )}
+          <div className="flex justify-between gap-2 pt-1 border-t border-black">
+            <span className="font-black shrink-0">CUSTOMER:</span>
+            <span className="font-black text-right break-words">
+              {order.customerName || 'Walk-in Customer'}
+            </span>
+          </div>
+          {customerPhone && (
+            <div className="flex justify-between gap-2">
+              <span className="shrink-0">PHONE:</span>
+              <span className="font-black text-right">{customerPhone}</span>
+            </div>
+          )}
+          {docType !== 'delivery' && order.customerTin && (
+            <div className="flex justify-between gap-2">
+              <span className="shrink-0">BUYER TIN:</span>
+              <span className="font-black text-right">{order.customerTin}</span>
+            </div>
+          )}
+          {order.shippingAddress && (
+            <div className="flex justify-between gap-2">
+              <span className="shrink-0">ADDRESS:</span>
+              <span className="font-bold text-right break-words max-w-[205px]">
+                {order.shippingAddress}{order.city ? `, ${order.city}` : ''}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Simplified Items (Only Important Info) */}
+        <div className="py-2 border-b-2 border-dashed border-black space-y-1.5">
+          <div className="flex justify-between font-black text-[10px] text-black border-b-2 border-black pb-0.5 uppercase">
+            <span>ITEM</span>
+            <span>{docType === 'delivery' ? 'QTY' : 'AMOUNT (TZS)'}</span>
+          </div>
+          {orderItems.length > 0 ? (
+            orderItems.map((item, idx) => {
+              const unitPrice = item.price || item.product?.price || 0;
+              const qty = item.quantity || 1;
+              const lineTotal = unitPrice * qty;
+              return (
+                <div key={idx} className="space-y-0.5 border-b border-dotted border-black/35 pb-1 last:border-b-0">
+                  <div className="text-[11px] text-black font-black leading-snug">
+                    {idx + 1}. {getItemName(item)}
+                    {docType !== 'delivery' && taxAnalysis.isMixed && includeVat && activeVatPercentage > 0 && (
+                      <span className="ml-1 text-[8.5px] border border-black px-1 font-black uppercase">
+                        {item.product?.isVatInclusive !== false ? 'VAT' : 'EXEMPT'}
+                      </span>
+                    )}
+                  </div>
+                  {docType === 'delivery' ? (
+                    <div className="flex justify-between text-[10px] font-extrabold pl-2">
+                      <span>Dispatched Qty</span>
+                      <span className="font-black">{qty} Unit{qty > 1 ? 's' : ''}</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between text-[10.5px] text-black font-extrabold pl-2">
+                      <span>{qty} x {formatTZS(unitPrice)}</span>
+                      <span className="font-black">{formatTZS(lineTotal)}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="text-center py-2 text-[10px] text-black/70">No items listed.</div>
+          )}
+        </div>
+
+        {/* Totals Section */}
+        {docType === 'delivery' ? (
+          <div className="py-2 border-b-2 border-dashed border-black space-y-1 text-[10.5px] font-bold">
+            <div className="flex justify-between">
+              <span>TOTAL LINE ITEMS:</span>
+              <span className="font-black">{orderItems.length}</span>
+            </div>
+            <div className="flex justify-between items-center py-1 border-y-2 border-black font-black text-xs">
+              <span>TOTAL DISPATCHED:</span>
+              <span>{totalUnits} UNITS</span>
+            </div>
+          </div>
+        ) : (
+          <div className="py-2 border-b-2 border-dashed border-black space-y-1 text-[10.5px] font-bold">
+            {includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? (
+              <>
+                <div className="flex justify-between">
+                  <span>SUBTOTAL (NET):</span>
+                  <span className="font-black">{formatTZS(calculatedSubtotal)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>VAT ({activeVatPercentage}%):</span>
+                  <span className="font-black">{formatTZS(calculatedTax)}</span>
+                </div>
+              </>
+            ) : (discountAmount > 0 || extraCostsTotal > 0 || orderExtraCosts.length > 0) ? (
+              <div className="flex justify-between">
+                <span>SUBTOTAL:</span>
+                <span className="font-black">{formatTZS(calculatedSubtotal)}</span>
+              </div>
+            ) : null}
+
+            {discountAmount > 0 && (
+              <div className="flex justify-between">
+                <span>DISCOUNT:</span>
+                <span className="font-black">-{formatTZS(discountAmount)}</span>
+              </div>
+            )}
+
+            {orderExtraCosts.length > 0 ? (
+              orderExtraCosts.map((cost, cIdx) => (
+                <div key={cIdx} className="flex justify-between">
+                  <span>{(cost.name || 'EXTRA').toUpperCase()}:</span>
+                  <span className="font-black">+{formatTZS(cost.amount)}</span>
+                </div>
+              ))
+            ) : extraCostsTotal > 0 ? (
+              <div className="flex justify-between">
+                <span>DELIVERY / EXTRA:</span>
+                <span className="font-black">+{formatTZS(extraCostsTotal)}</span>
+              </div>
+            ) : null}
+
+            <div className="flex justify-between items-center py-1.5 my-1 border-y-2 border-black text-black">
+              <span className="font-black text-xs">
+                {docType === 'proforma' ? 'QUOTED TOTAL:' : 'TOTAL (TZS):'}
+              </span>
+              <span className="text-sm font-black tracking-tight">{formatTZS(grandTotal)}</span>
+            </div>
+
+            {order.isLoan && (
+              <div className="space-y-0.5 pt-1 border-t border-black text-[10px]">
+                <div className="flex justify-between">
+                  <span>DOWN PAYMENT:</span>
+                  <span className="font-black">{formatTZS(loanDeposit)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>TOTAL PAID:</span>
+                  <span className="font-black">{formatTZS(loanPaid)}</span>
+                </div>
+                <div className="flex justify-between font-black border-t border-dotted border-black pt-0.5">
+                  <span>BALANCE DUE:</span>
+                  <span>{formatTZS(loanRemaining)}</span>
+                </div>
+                {order.loanDueDate && (
+                  <div className="flex justify-between text-[9.5px]">
+                    <span>DUE DATE:</span>
+                    <span className="font-black">{order.loanDueDate}</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* All Payment Options (or Simple Dispatch Sign-off for Delivery Note) */}
+        {docType !== 'delivery' ? (
+          <div className="py-2 border-b-2 border-dashed border-black space-y-1.5 text-[10px]">
+            <div className="flex justify-between items-center border-b border-black pb-0.5 font-black uppercase">
+              <span>ALL PAYMENT OPTIONS</span>
+              <span className="text-[9px]">
+                {docType === 'proforma' ? 'PENDING' : (order.paymentStatus || order.status || 'Pending').toUpperCase()}
+              </span>
+            </div>
+            <div className="space-y-1">
+              {allActivePaymentMethods.map((method, mIdx) => {
+                const hasAcc = Boolean(method.accountNumber && method.accountNumber !== 'N/A');
+                const isSelected = selectedMethod?.id === method.id || selectedMethod?.provider === method.provider;
+                return (
+                  <div
+                    key={method.id || mIdx}
+                    className={`border-b border-dotted border-black/35 pb-1 last:border-b-0 ${isSelected ? 'font-black' : 'font-bold'}`}
+                  >
+                    <div className="flex justify-between items-start gap-1.5">
+                      <span className="font-black">
+                        • {method.provider}
+                        {isSelected ? ' ✓' : ''}
+                      </span>
+                      <span className="text-right font-mono font-black">
+                        {hasAcc ? method.accountNumber : (method.type || 'Cash')}
+                      </span>
+                    </div>
+                    {hasAcc && method.accountName && (
+                      <div className="text-[9px] pl-2.5 text-black/85">
+                        Name: {method.accountName}
+                      </div>
+                    )}
+                    {!hasAcc && method.instructions && (
+                      <div className="text-[9px] pl-2.5 text-black/85">
+                        {method.instructions}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="text-[9.5px] font-black pt-0.5 text-center border-t border-black/30">
+              Payment Ref: {currentDocRef}
+            </div>
+          </div>
+        ) : (
+          <div className="py-2 border-b-2 border-dashed border-black space-y-2 text-[9.5px] font-bold">
+            <div className="flex justify-between gap-2">
+              <span>DISPATCHED BY:</span>
+              <span className="border-b border-dotted border-black flex-1 text-right">Staff</span>
+            </div>
+            <div className="flex justify-between gap-2 pt-1">
+              <span>RECEIVED BY / SIGN:</span>
+              <span className="border-b border-dotted border-black flex-1" />
+            </div>
+          </div>
+        )}
+
+        {/* Official Stamp */}
+        {showStamp && (
+          <div className="py-2 border-b-2 border-dashed border-black flex justify-center">
+            <div className="official-stamp border-2 border-dashed border-[#0033a0] text-[#0033a0] bg-blue-50/80 p-1.5 px-3 text-center rounded-lg rotate-[-1.5deg] select-none">
+              <p className="text-[8.5px] font-black tracking-widest uppercase">
+                ★ {(storeSettings?.storeName || 'GENUINE ELECTRONICS').toUpperCase()} ★
+              </p>
+              <p className="text-[10px] font-black uppercase tracking-wider my-0.5">
+                {stampStatusTitle}
+              </p>
+              <p className="text-[8px] font-mono font-black">
+                {orderDate.toUpperCase()} • {currentDocRef}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Verification QR Code & Footer */}
+        <div className="text-center space-y-1 pt-2">
+          <div className="flex justify-center">
+            <div className="p-1 bg-white border border-black/30 inline-block">
+              <QRCodeSVG
+                value={verificationUrl}
+                size={68}
+                level="M"
+                fgColor="#000000"
+                bgColor="#ffffff"
+              />
+            </div>
+          </div>
+          <p className="text-[9px] font-black uppercase">SCAN TO VERIFY INVOICE</p>
+          <p className="text-[9px] font-bold">
+            Thank you for choosing {storeSettings?.storeName || 'Genuine Electronics'}!
+          </p>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className={`invoice-generator-container flex flex-col h-full min-h-0 overflow-hidden ${className}`}>
-      {/* Embedded CSS Print Styles specifically configured for crisp isolated multi-page A4 printing */}
+      {/* Embedded CSS Print Styles supporting both Complete (A4) and Simple (80mm POS) */}
       <style>{`
         @media print {
           @page {
-            size: A4 portrait;
+            size: ${invoiceFormat === 'simple' ? '80mm auto' : 'A4 portrait'};
             margin: 0 !important;
           }
 
@@ -2137,6 +2699,33 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
+          }
+
+          .ge-invoice-print-portal .invoice-80mm-page,
+          .ge-invoice-print-portal .invoice-80mm-page * {
+            color: #000000 !important;
+            border-color: #000000 !important;
+          }
+
+          .ge-invoice-print-portal .invoice-80mm-page .official-stamp,
+          .ge-invoice-print-portal .invoice-80mm-page .official-stamp * {
+            color: #0033a0 !important;
+            border-color: #0033a0 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+
+          .ge-invoice-print-portal .invoice-80mm-page {
+            width: 76mm !important;
+            max-width: 100% !important;
+            margin: 0 auto !important;
+            padding: 2mm 2.5mm !important;
+            box-shadow: none !important;
+            border: none !important;
+            border-radius: 0 !important;
+            background: #ffffff !important;
+            font-size: 11px !important;
+            line-height: 1.25 !important;
           }
 
           .ge-invoice-print-portal .invoice-a4-page {
@@ -2202,11 +2791,15 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             className="ge-invoice-print-portal printable-invoice-root hidden print:block bg-white text-slate-900"
             aria-hidden="true"
           >
-            {pagePlans.map((plan) => (
-              <React.Fragment key={`print-page-${plan.pageNumber}`}>
-                {renderInvoiceA4Page(plan, pagePlans.length, { interactive: false })}
-              </React.Fragment>
-            ))}
+            {invoiceFormat === 'simple' ? (
+              renderSimple80mmInvoice()
+            ) : (
+              pagePlans.map((plan) => (
+                <React.Fragment key={`print-page-${plan.pageNumber}`}>
+                  {renderInvoiceA4Page(plan, pagePlans.length, { interactive: false })}
+                </React.Fragment>
+              ))
+            )}
           </div>,
           document.body
         )}
@@ -2238,12 +2831,20 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 >
                   {copiedInvoiceNo ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 </button>
-                <span className="text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700 px-2 py-0.5 rounded-md">
-                  {pagePlans.length} {pagePlans.length === 1 ? 'Page' : 'Pages'} • A4
+                <span className={`text-[10px] font-bold border px-2 py-0.5 rounded-md ${
+                  invoiceFormat === 'simple'
+                    ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/80'
+                    : 'bg-slate-800 text-slate-300 border-slate-700'
+                }`}>
+                  {invoiceFormat === 'simple'
+                    ? '80mm POS • Simple'
+                    : `${pagePlans.length} ${pagePlans.length === 1 ? 'Page' : 'Pages'} • A4`}
                 </span>
               </div>
               <p className="text-[10px] text-slate-400">
-                {docType === 'tax'
+                {invoiceFormat === 'simple'
+                  ? 'Simplified 80mm POS Printable • Essential Items, Customer & All Payment Options'
+                  : docType === 'tax'
                   ? (includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? `Commercial Tax Invoice (${activeVatPercentage}% VAT Included)` : 'Commercial Sales Invoice')
                   : docType === 'proforma'
                   ? 'Formal Price Quotation & Proforma (Valid for 14 Days)'
@@ -2253,6 +2854,35 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            {/* Invoice Complexity / Paper Size Switcher: Complete (A4) vs Simple (80mm POS) */}
+            {!hideTypeSwitcher && !isClientView && (
+              <div
+                className="flex bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-[11px] font-bold"
+                title="Choose between Complete A4 Professional Invoice or Simplified 80mm POS Invoice"
+              >
+                <button
+                  type="button"
+                  onClick={() => setInvoiceFormat('complete')}
+                  className={`px-2.5 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
+                    invoiceFormat === 'complete' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <FileText className="w-3 h-3" />
+                  <span>Complete (A4)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceFormat('simple')}
+                  className={`px-2.5 py-1 rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
+                    invoiceFormat === 'simple' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Receipt className="w-3 h-3" />
+                  <span>Simple (80mm)</span>
+                </button>
+              </div>
+            )}
+
             {/* Document Type Switcher (Administrative Option - Hidden for Clients) */}
             {!hideTypeSwitcher && !isClientView && (
               <div className="flex bg-slate-800 p-0.5 rounded-xl border border-slate-700 text-[11px] font-bold">
@@ -2384,7 +3014,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                     <span className="text-sm">📄</span>
                     <div>
                       <div className="font-extrabold text-slate-900">Share as PDF</div>
-                      <div className="text-[9px] text-slate-500 font-normal">Paginated A4 Document ({pagePlans.length}p)</div>
+                      <div className="text-[9px] text-slate-500 font-normal">
+                        {invoiceFormat === 'simple' ? '80mm POS Thermal PDF' : `Paginated A4 Document (${pagePlans.length}p)`}
+                      </div>
                     </div>
                   </button>
                   <button
@@ -2395,7 +3027,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                     <span className="text-sm">📸</span>
                     <div>
                       <div className="font-extrabold text-slate-900">Share as Image (PNG)</div>
-                      <div className="text-[9px] text-slate-500 font-normal">Crisp paginated A4 sheets</div>
+                      <div className="text-[9px] text-slate-500 font-normal">
+                        {invoiceFormat === 'simple' ? 'Crisp 80mm thermal slip' : 'Crisp paginated A4 sheets'}
+                      </div>
                     </div>
                   </button>
                   <button
@@ -2418,7 +3052,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               onClick={handleDownloadImage}
               disabled={isGeneratingImage || isGeneratingPDF}
               className="bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-100 font-bold px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-all disabled:opacity-50 border border-slate-700 shadow-sm cursor-pointer"
-              title="Download paginated high-resolution PNG image"
+              title={invoiceFormat === 'simple' ? 'Download 80mm thermal PNG image' : 'Download paginated high-resolution PNG image'}
             >
               <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
               <span>{isGeneratingImage ? 'Exporting...' : 'Save Image'}</span>
@@ -2440,7 +3074,11 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               className="bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-bold px-3.5 py-1.5 rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              <span>Print {docType === 'delivery' ? 'Delivery Note' : docType === 'proforma' ? 'Proforma' : 'Invoice'}</span>
+              <span>
+                {invoiceFormat === 'simple'
+                  ? `Print 80mm ${docType === 'delivery' ? 'Slip' : docType === 'proforma' ? 'Proforma' : 'Invoice'}`
+                  : `Print ${docType === 'delivery' ? 'Delivery Note' : docType === 'proforma' ? 'Proforma' : 'Invoice'}`}
+              </span>
             </button>
 
             {onClose && (
@@ -2457,43 +3095,58 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         </div>
       )}
 
-      {/* Paginated A4 Screen Preview (Hidden during @media print where .ge-invoice-print-portal prints) */}
+      {/* Screen Preview (Complete A4 or Simplified 80mm POS; hidden during @media print where .ge-invoice-print-portal prints) */}
       <div
         ref={previewScrollRef}
         className="ge-invoice-screen-preview no-print flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-900/90 dark:bg-slate-950 flex flex-col items-center gap-6 min-h-0 w-full touch-pan-y custom-scrollbar"
       >
-        {pagePlans.map((plan, idx) => (
-          <div key={`screen-page-${plan.pageNumber}`} className="flex flex-col items-center gap-1.5 shrink-0">
-            {pagePlans.length > 1 && (
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-800/80 border border-slate-700/80 px-3 py-0.5 rounded-full">
-                Page {plan.pageNumber} of {pagePlans.length}
-              </div>
-            )}
-            <div
-              className="relative shadow-2xl rounded-lg overflow-hidden border border-slate-700/60 bg-white"
-              style={{
-                width: `${Math.round(A4_WIDTH_PX * previewScale)}px`,
-                height: `${Math.round(A4_HEIGHT_PX * previewScale)}px`,
-              }}
-            >
-              <div
-                style={{
-                  width: `${A4_WIDTH_PX}px`,
-                  height: `${A4_HEIGHT_PX}px`,
-                  transform: `scale(${previewScale})`,
-                  transformOrigin: 'top left',
-                }}
-              >
-                {renderInvoiceA4Page(plan, pagePlans.length, {
-                  interactive: true,
-                  assignRef: (el) => {
-                    pageRefs.current[idx] = el;
-                  },
-                })}
-              </div>
+        {invoiceFormat === 'simple' ? (
+          <div className="flex flex-col items-center gap-3 w-full">
+            <div className="text-[11px] font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-700/60 px-3 py-1 rounded-full">
+              80mm POS Simplified Invoice • Company, Customer, Essential Items & All Payment Options
+            </div>
+            <div className="shadow-2xl overflow-hidden border border-slate-700/60 bg-white">
+              {renderSimple80mmInvoice({
+                assignRef: (el) => {
+                  simplePageRef.current = el;
+                },
+              })}
             </div>
           </div>
-        ))}
+        ) : (
+          pagePlans.map((plan, idx) => (
+            <div key={`screen-page-${plan.pageNumber}`} className="flex flex-col items-center gap-1.5 shrink-0">
+              {pagePlans.length > 1 && (
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-800/80 border border-slate-700/80 px-3 py-0.5 rounded-full">
+                  Page {plan.pageNumber} of {pagePlans.length}
+                </div>
+              )}
+              <div
+                className="relative shadow-2xl rounded-lg overflow-hidden border border-slate-700/60 bg-white"
+                style={{
+                  width: `${Math.round(A4_WIDTH_PX * previewScale)}px`,
+                  height: `${Math.round(A4_HEIGHT_PX * previewScale)}px`,
+                }}
+              >
+                <div
+                  style={{
+                    width: `${A4_WIDTH_PX}px`,
+                    height: `${A4_HEIGHT_PX}px`,
+                    transform: `scale(${previewScale})`,
+                    transformOrigin: 'top left',
+                  }}
+                >
+                  {renderInvoiceA4Page(plan, pagePlans.length, {
+                    interactive: true,
+                    assignRef: (el) => {
+                      pageRefs.current[idx] = el;
+                    },
+                  })}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
         <div className="h-4 shrink-0" />
       </div>
     </div>

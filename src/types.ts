@@ -677,6 +677,20 @@ export function getEATCurrentParts(now: Date = new Date()) {
 
 export const BRAND_LOGO_URL = 'https://ukwkseawcdwbpsjnwrut.supabase.co/storage/v1/object/public/genuine_electronics/Genuine%20Electronics%203D%2002.png';
 
+/**
+ * Global feature flag for Orbi Pay payment integration.
+ * Keep `false` while Orbi Pay is coming soon; set to `true` when ready to enable everywhere.
+ */
+export const ORBI_PAY_ENABLED = false;
+
+export function isOrbiPayMethod(
+  method: { id?: string; type?: string; provider?: string; name?: string } | null | undefined
+): boolean {
+  if (!method) return false;
+  const combined = `${method.id || ''} ${method.type || ''} ${method.provider || ''} ${method.name || ''}`.toLowerCase();
+  return combined.includes('orbi');
+}
+
 // =========================================================================
 // VISITOR & TRAFFIC ANALYTICS TYPES (2-MONTH RETENTION SPEC)
 // =========================================================================

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Order, OrderItem, POSTransaction, StoreSettings, Product } from '../types';
+import { Order, OrderItem, POSTransaction, StoreSettings, Product, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 import {
   Search,
   Filter,
@@ -1053,7 +1053,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                       </button>
 
                       {/* Copy Online Orbi Pay Link for Unpaid Quotations/Orders */}
-                      {!isFullyPaid && (order.status || '').toLowerCase() !== 'cancelled' && (
+                      {ORBI_PAY_ENABLED && !isFullyPaid && (order.status || '').toLowerCase() !== 'cancelled' && (
                         <button
                           type="button"
                           onClick={() => handleCopyPayLink(order)}
@@ -1619,9 +1619,18 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                     className={`w-full px-3 py-2 rounded-xl border focus:outline-none focus:ring-2 focus:ring-blue-500 ${inputBg}`}
                   >
                     {(() => {
-                      const defaultMethods = ['Cash', 'Mobile Money (M-Pesa / Airtel Money / Mixx by Yas)', 'Bank Transfer / CRDB / NMB', 'Orbi Pay', 'Loan / Credit', 'Cash on Delivery'];
+                      const defaultMethods = [
+                        'Cash',
+                        'Mobile Money (M-Pesa / Airtel Money / Mixx by Yas)',
+                        'Bank Transfer / CRDB / NMB',
+                        ...(ORBI_PAY_ENABLED ? ['Orbi Pay'] : []),
+                        'Loan / Credit',
+                        'Cash on Delivery'
+                      ];
                       const configured = storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0
-                        ? storeSettings.paymentMethods.map(m => m.provider || m.type)
+                        ? storeSettings.paymentMethods
+                            .filter((m) => ORBI_PAY_ENABLED || !isOrbiPayMethod(m))
+                            .map(m => m.provider || m.type)
                         : defaultMethods;
                       const combined = Array.from(new Set([editPaymentMethod, ...configured].filter(Boolean)));
                       return combined.map((pm, idx) => (

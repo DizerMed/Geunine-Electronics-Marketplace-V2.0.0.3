@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
-import { Product, CartItem, Order, POSTransaction, StoreSettings, CategoryItem, BRAND_LOGO_URL, Staff, UserProfile, Review, getEATCurrentParts, Purchase, PurchaseReturn, SaleReturn } from './types';
+import { Product, CartItem, Order, POSTransaction, StoreSettings, CategoryItem, BRAND_LOGO_URL, Staff, UserProfile, Review, getEATCurrentParts, Purchase, PurchaseReturn, SaleReturn, ORBI_PAY_ENABLED } from './types';
 import { Navbar } from './components/Navbar';
 import { FullScreenSaveLoader } from './components/FullScreenSaveLoader';
 import { useSupabaseCollection, useSupabaseAuth, clearSupabaseLocalTokens } from './lib/useSupabase';
@@ -222,7 +222,7 @@ export default function App() {
         { id: '4', type: 'Mobile Money', provider: 'Airtel Money', accountName: 'Genuine Electronics', accountNumber: '0688 929 203', instructions: 'Send money to this till number.', isActive: true },
         { id: '5', type: 'Mobile Money', provider: 'Halotel HaloPesa', accountName: 'Genuine Electronics', accountNumber: '0628 929 203', instructions: 'Send money to this till number.', isActive: true },
         { id: '6', type: 'Cash', provider: 'Cash on Delivery', accountName: 'Cash', accountNumber: 'N/A', instructions: 'Pay cash to delivery personnel.', isActive: true },
-        { id: '7', type: 'Orbi Pay', provider: 'Orbi Pay', accountName: 'Orbi Merchant', accountNumber: 'ORBI-9901', instructions: 'Instant Escrow Gateway from Orbi Fintech', isActive: false }
+        { id: '7', type: 'Orbi Pay', provider: 'Orbi Pay', accountName: 'Orbi Merchant', accountNumber: 'ORBI-9901', instructions: 'Instant Escrow Gateway from Orbi Fintech', isActive: ORBI_PAY_ENABLED }
       ],
       ...(cached || {})
     };

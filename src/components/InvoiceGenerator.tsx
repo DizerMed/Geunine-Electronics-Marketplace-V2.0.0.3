@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Order, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings } from '../types';
+import { Order, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 import {
   Printer, Download, X, CheckCircle2, ShieldCheck, Smartphone,
   Building2, QrCode, Share2, FileText, CreditCard,
@@ -366,7 +366,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     { id: '4', type: 'Mobile Money' as const, provider: 'Airtel Money', accountName: 'Genuine Electronics', accountNumber: '0688 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
     { id: '5', type: 'Mobile Money' as const, provider: 'Halotel HaloPesa', accountName: 'Genuine Electronics', accountNumber: '0628 929 203', instructions: 'Pay via Lipa Namba / Till.', isActive: true },
     { id: '6', type: 'Cash' as const, provider: 'Cash on Delivery', accountName: 'Cash', accountNumber: 'N/A', instructions: 'Pay cash upon delivery / counter pickup.', isActive: true },
-    { id: '7', type: 'Orbi Pay' as const, provider: 'Orbi Pay', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay wallet.', isActive: true }
+    { id: '7', type: 'Orbi Pay' as const, provider: 'Orbi Pay', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay wallet.', isActive: ORBI_PAY_ENABLED }
   ];
 
   const availableMethods = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0)
@@ -374,11 +374,12 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     : defaultPaymentMethods;
 
   const allActivePaymentMethods = useMemo(
-    () => availableMethods.filter((m) => m && m.isActive !== false),
+    () => availableMethods.filter((m) => m && m.isActive !== false && (ORBI_PAY_ENABLED || !isOrbiPayMethod(m))),
     [availableMethods]
   );
 
   const selectedMethod = availableMethods.find((m) => {
+    if (!ORBI_PAY_ENABLED && isOrbiPayMethod(m)) return false;
     const pMethod = (order.paymentMethod || '').toLowerCase();
     const mType = (m.type || '').toLowerCase();
     const mProvider = (m.provider || '').toLowerCase();

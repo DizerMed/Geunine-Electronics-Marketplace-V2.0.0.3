@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Product, Category, CartItem, Order, formatTZS, formatToGMT3, StoreSettings, CategoryItem, POSTransaction, BRAND_LOGO_URL, PaymentMethodSetting } from '../types';
+import { Product, Category, CartItem, Order, formatTZS, formatToGMT3, StoreSettings, CategoryItem, POSTransaction, BRAND_LOGO_URL, PaymentMethodSetting, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -294,6 +294,10 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
   const [orbiCheckoutOrder, setOrbiCheckoutOrder] = useState<Order | null>(null);
 
   useEffect(() => {
+    if (!ORBI_PAY_ENABLED) {
+      setOrbiGatewayLive(false);
+      return;
+    }
     fetch('/api/payments/orbi-pay/config')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -1214,7 +1218,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
     setOrderSuccess(newOrder);
     setIsCheckoutOpen(false);
     setIsCartOpen(false);
-    if ((paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
+    if (ORBI_PAY_ENABLED && (paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
       setOrbiCheckoutOrder(newOrder);
     }
   };
@@ -3244,23 +3248,31 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                               { id: '4', type: 'Mobile Money', provider: 'Airtel Money', accountName: 'Genuine Electronics', accountNumber: '0688 929 203', instructions: 'Send money to this till number.', isActive: true },
                               { id: '5', type: 'Mobile Money', provider: 'Halotel HaloPesa', accountName: 'Genuine Electronics', accountNumber: '0628 929 203', instructions: 'Send money to this till number.', isActive: true },
                               { id: '6', type: 'Cash', provider: 'Cash on Delivery', accountName: 'Cash', accountNumber: 'N/A', instructions: 'Pay cash to delivery personnel upon arrival.', isActive: true },
-                              { id: '7', type: 'Orbi Pay', provider: 'Orbi Pay', accountName: 'Orbi Merchant', accountNumber: 'ORBI-9901', instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)', isActive: false }
+                              ...(ORBI_PAY_ENABLED
+                                ? [{ id: '7', type: 'Orbi Pay', provider: 'Orbi Pay', accountName: 'Orbi Merchant', accountNumber: 'ORBI-9901', instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)', isActive: false }]
+                                : [])
                             ];
 
-                        const hasOrbi = configured.some(pm => (pm.provider + ' ' + pm.type + ' ' + (pm.id || '')).toLowerCase().includes('orbi'));
-                        if (!hasOrbi) {
-                          configured.push({
-                            id: 'orbi-pay-upcoming',
-                            type: 'Orbi Pay',
-                            provider: 'Orbi Pay',
-                            accountName: 'Orbi Merchant',
-                            accountNumber: 'ORBI-9901',
-                            instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)',
-                            isActive: false
-                          });
+                        if (ORBI_PAY_ENABLED) {
+                          const hasOrbi = configured.some(pm => isOrbiPayMethod(pm));
+                          if (!hasOrbi) {
+                            configured.push({
+                              id: 'orbi-pay-upcoming',
+                              type: 'Orbi Pay',
+                              provider: 'Orbi Pay',
+                              accountName: 'Orbi Merchant',
+                              accountNumber: 'ORBI-9901',
+                              instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)',
+                              isActive: false
+                            });
+                          }
                         }
 
-                        return configured.map((pm) => {
+                        const visibleMethods = ORBI_PAY_ENABLED
+                          ? configured
+                          : configured.filter((pm) => !isOrbiPayMethod(pm));
+
+                        return visibleMethods.map((pm) => {
                           const p = (pm.provider + ' ' + pm.type + ' ' + (pm.id || '')).toLowerCase();
                           const isOrbi = p.includes('orbi');
                           const canUseOrbi = isOrbi && orbiGatewayLive && (pm.isActive || pm.id === 'orbi-pay-upcoming');
@@ -3412,10 +3424,13 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
         const defaultMethods: PaymentMethodSetting[] = [
           { id: '1', type: 'Bank Transfer', provider: 'CRDB Bank Tanzania PLC', accountName: 'Genuine Electronics Ltd', accountNumber: '0150 8829 4100', instructions: 'Transfer directly to CRDB account. Quote order number as payment reference.', isActive: true },
           { id: '2', type: 'Mobile Money', provider: 'M-Pesa / Mixx By Yas / Airtel Money', accountName: 'Genuine Electronics Ltd', accountNumber: '0768 929 203', instructions: 'Pay via Till / Lipa Namba 0768 929 203.', isActive: true },
-          { id: '3', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: true },
+          ...(ORBI_PAY_ENABLED
+            ? [{ id: '3', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: true }]
+            : []),
           { id: '4', type: 'Cash on Delivery', provider: 'Cash on Delivery / In-Store Pickup', accountName: 'Genuine Electronics Ltd', accountNumber: 'Pay Upon Delivery', instructions: 'Pay cash or mobile money upon receiving your order.', isActive: true }
         ];
-        const methodsList = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0) ? storeSettings.paymentMethods : defaultMethods;
+        const rawMethodsList = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0) ? storeSettings.paymentMethods : defaultMethods;
+        const methodsList = ORBI_PAY_ENABLED ? rawMethodsList : rawMethodsList.filter((m) => !isOrbiPayMethod(m));
         const qMethod = (orderSuccess.paymentMethod || '').toLowerCase();
         const selectedMethod = methodsList.find(m => {
           const p = (m.provider || '').toLowerCase();
@@ -3723,7 +3738,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 
               {/* Bottom Action Footer */}
               <div className="p-4 bg-slate-950 border-t border-slate-800 space-y-2 shrink-0">
-                {orbiGatewayLive && orderSuccess.paymentStatus !== 'Paid' && (
+                {ORBI_PAY_ENABLED && orbiGatewayLive && orderSuccess.paymentStatus !== 'Paid' && (
                   <button
                     type="button"
                     onClick={() => setOrbiCheckoutOrder(orderSuccess)}
@@ -3981,7 +3996,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 </React.Suspense>
 
       {/* Live Online Orbi Pay Gateway Modal */}
-      {orbiCheckoutOrder && (
+      {ORBI_PAY_ENABLED && orbiCheckoutOrder && (
         <OrbiPayAutoModal
           isOpen={Boolean(orbiCheckoutOrder)}
           onClose={() => setOrbiCheckoutOrder(null)}

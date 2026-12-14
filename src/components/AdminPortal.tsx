@@ -11,7 +11,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 
-import { Product, Order, POSTransaction, Staff, Category, StoreSettings, formatTZS, formatToGMT3, getEATCurrentParts, BRAND_LOGO_URL, CustomerProfile, UserProfile, CategoryItem, ExtraCost, VisitorAnalyticsSummary, Purchase, PurchaseReturn, SaleReturn } from '../types';
+import { Product, Order, POSTransaction, Staff, Category, StoreSettings, formatTZS, formatToGMT3, getEATCurrentParts, BRAND_LOGO_URL, CustomerProfile, UserProfile, CategoryItem, ExtraCost, VisitorAnalyticsSummary, Purchase, PurchaseReturn, SaleReturn, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 
 import { shareProduct } from '../utils/share';
 import { exportProductsToCSV, exportSalesToCSV, exportLoansToCSV, exportTaxJournalToCSV } from '../utils/exportData';
@@ -3225,6 +3225,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [isOrbiPayPosOpen, setIsOrbiPayPosOpen] = useState(false);
   const [orbiGatewayLive, setOrbiGatewayLive] = useState(false);
   useEffect(() => {
+    if (!ORBI_PAY_ENABLED) {
+      setOrbiGatewayLive(false);
+      return;
+    }
     fetch('/api/payments/orbi-pay/config')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -3434,19 +3438,21 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       );
     }
 
-    // Orbi Pay Online Gateway: only active in POS Register when live gateway credentials are configured
-    list.push({
-      id: configuredOrbiMethod?.id || 'orbi-pay',
-      name: configuredOrbiMethod?.provider || 'Orbi Pay',
-      subtitle: orbiGatewayLive
-        ? (configuredOrbiMethod?.accountNumber
-            ? `Live Online Gateway (${configuredOrbiMethod.accountNumber})`
-            : 'Live Online Gateway (ORBI-9901)')
-        : 'Online Gateway (Requires Live Keys)',
-      type: 'Orbi Pay',
-      isUpcoming: !orbiGatewayLive,
-      isDisabled: !orbiGatewayLive,
-    });
+    // Orbi Pay Online Gateway: only active and visible when global ORBI_PAY_ENABLED is true
+    if (ORBI_PAY_ENABLED) {
+      list.push({
+        id: configuredOrbiMethod?.id || 'orbi-pay',
+        name: configuredOrbiMethod?.provider || 'Orbi Pay',
+        subtitle: orbiGatewayLive
+          ? (configuredOrbiMethod?.accountNumber
+              ? `Live Online Gateway (${configuredOrbiMethod.accountNumber})`
+              : 'Live Online Gateway (ORBI-9901)')
+          : 'Online Gateway (Requires Live Keys)',
+        type: 'Orbi Pay',
+        isUpcoming: !orbiGatewayLive,
+        isDisabled: !orbiGatewayLive,
+      });
+    }
 
     return list;
   }, [settingsForm.paymentMethods, storeSettings?.paymentMethods, orbiGatewayLive]);
@@ -5417,7 +5423,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     };
 
     // Route Orbi Pay through the automated QR / gateway auto-complete modal
-    if (!isSplitPaymentMode && pmPos.includes('orbi')) {
+    if (ORBI_PAY_ENABLED && !isSplitPaymentMode && pmPos.includes('orbi')) {
       const orbiAmount = Math.max(0, Math.round(posTotal));
       if (orbiAmount <= 0) {
         showAlert('Invalid Amount', 'Total payable must be greater than zero to initiate Orbi Pay.', 'warning');
@@ -7746,7 +7752,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                 <div className="space-y-4">
 
-                  {(settingsForm.paymentMethods || []).map((method, index) => (
+                  {(settingsForm.paymentMethods || [])
+                    .map((method, index) => ({ method, index }))
+                    .filter(({ method }) => ORBI_PAY_ENABLED || !isOrbiPayMethod(method))
+                    .map(({ method, index }) => (
 
                     <div key={method.id} className={`p-4 rounded-xl border ${isDark ? 'bg-slate-800/50 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
 
@@ -7780,7 +7789,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                             <option value="Merchant Pay">Merchant Pay</option>
 
-                            <option value="Orbi Pay">Orbi Pay</option>
+                            {ORBI_PAY_ENABLED && <option value="Orbi Pay">Orbi Pay</option>}
 
                             <option value="Other">Other</option>
 
@@ -12015,7 +12024,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </div>
 
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                          {(posPaymentMethod || '').toLowerCase().includes('orbi') ? (
+                          {ORBI_PAY_ENABLED && (posPaymentMethod || '').toLowerCase().includes('orbi') ? (
                             <span className="text-indigo-500 dark:text-indigo-400 font-bold">
                               ⚡ Checkout will open the live Orbi Pay QR & wallet gateway to verify {formatTZS(posTotal)}.
                             </span>
@@ -17826,7 +17835,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       />
 
       {/* Orbi Pay Automated Payment Gateway Modal for POS Checkout */}
-      {orbiPayPendingPayload && (
+      {ORBI_PAY_ENABLED && orbiPayPendingPayload && (
         <OrbiPayAutoModal
           isOpen={isOrbiPayPosOpen}
           onClose={() => {

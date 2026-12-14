@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { toCanvas } from 'html-to-image';
-import { formatTZS, formatToGMT3, StoreSettings, BRAND_LOGO_URL, Order } from '../types';
+import { formatTZS, formatToGMT3, StoreSettings, BRAND_LOGO_URL, Order, ORBI_PAY_ENABLED } from '../types';
 import { parseInvoiceQueryParams, fetchOnlineInvoiceVerification, buildInvoiceVerificationUrl } from '../services/receiptQrService';
 import { InvoiceGenerator } from './InvoiceGenerator';
 import { OrbiPayAutoModal } from './OrbiPayAutoModal';
@@ -51,7 +51,10 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
   }, [initialDocType]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !ORBI_PAY_ENABLED) {
+      setOrbiGatewayLive(false);
+      return;
+    }
     let mounted = true;
     fetch('/api/payments/orbi-pay/config')
       .then((res) => (res.ok ? res.json() : null))
@@ -339,7 +342,7 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
                   </span>
                 </div>
 
-                {isUnpaidInvoice && (
+                {ORBI_PAY_ENABLED && isUnpaidInvoice && (
                   orbiGatewayLive ? (
                     <button
                       type="button"
@@ -401,7 +404,7 @@ export const InvoiceVerificationModal: React.FC<InvoiceVerificationModalProps> =
       </div>
 
       {/* Live Online Orbi Pay Gateway Modal */}
-      {isOrbiPayModalOpen && orderData && (
+      {ORBI_PAY_ENABLED && isOrbiPayModalOpen && orderData && (
         <OrbiPayAutoModal
           isOpen={isOrbiPayModalOpen}
           onClose={() => setIsOrbiPayModalOpen(false)}

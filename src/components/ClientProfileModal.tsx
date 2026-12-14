@@ -6,7 +6,7 @@ import {
   ExternalLink, MessageCircle, CreditCard, RotateCcw, AlertCircle,
   Copy, Check, FileText, Sparkles, Building2, ShoppingBag, Eye, Lock
 } from 'lucide-react';
-import { Order, POSTransaction, StoreSettings, formatTZS, formatToGMT3, BRAND_LOGO_URL } from '../types';
+import { Order, POSTransaction, StoreSettings, formatTZS, formatToGMT3, BRAND_LOGO_URL, ORBI_PAY_ENABLED } from '../types';
 import { InvoicePrintModal } from './InvoicePrintModal';
 import { POSReceiptModal } from './POSReceiptModal';
 import { OrderWarrantySection } from './OrderWarrantySection';
@@ -924,22 +924,24 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0 font-bold text-xs">
-                      Orbi
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2">
-                        <h4 className="text-xs font-black text-slate-900 dark:text-white">Orbi Pay Instant QR</h4>
-                        <span className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1">
-                          <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
-                          Coming Soon
-                        </span>
+                  {ORBI_PAY_ENABLED && (
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 flex items-center justify-center shrink-0 font-bold text-xs">
+                        Orbi
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">Merchant ID: <span className="font-mono font-bold text-slate-900 dark:text-white">ORBI-9901</span></p>
-                      <p className="text-[11px] text-slate-400">Upcoming escrow validation & zero transaction fees gateway for technology purchases.</p>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-xs font-black text-slate-900 dark:text-white">Orbi Pay Instant QR</h4>
+                          <span className="bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1">
+                            <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
+                            Coming Soon
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">Merchant ID: <span className="font-mono font-bold text-slate-900 dark:text-white">ORBI-9901</span></p>
+                        <p className="text-[11px] text-slate-400">Upcoming escrow validation & zero transaction fees gateway for technology purchases.</p>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
             </div>

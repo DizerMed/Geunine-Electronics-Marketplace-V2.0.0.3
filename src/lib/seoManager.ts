@@ -1,4 +1,4 @@
-import { StoreSettings, BRAND_LOGO_URL, Product, CategoryItem } from '../types';
+import { StoreSettings, BRAND_LOGO_URL, Product, CategoryItem, ORBI_PAY_ENABLED } from '../types';
 
 export interface SEOContext {
   products?: Product[];
@@ -388,7 +388,7 @@ function injectFullSchemaOrgJSONLD(
       ],
       "priceRange": "TZS",
       "currenciesAccepted": "TZS",
-      "paymentAccepted": "Cash, Credit Card, Bank Transfer, M-Pesa, Airtel Money, Mixx By Yas, Orbi Pay"
+      "paymentAccepted": `Cash, Credit Card, Bank Transfer, M-Pesa, Airtel Money, Mixx By Yas${ORBI_PAY_ENABLED ? ', Orbi Pay' : ''}`
     },
 
     // 2. WebSite & Google Search Sitelinks SearchBox Action
@@ -437,7 +437,7 @@ function injectFullSchemaOrgJSONLD(
           "name": "Njia zipi za malipo zinazokubalika?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Tunapokea malipo kupitia M-Pesa, Mixx By Yas, Airtel Money, Benki (CRDB/NMB), Orbi Pay, na Cash on Delivery kwa wateja waliopo Dar es Salaam."
+            "text": `Tunapokea malipo kupitia M-Pesa, Mixx By Yas, Airtel Money, Benki (CRDB/NMB)${ORBI_PAY_ENABLED ? ', Orbi Pay' : ''}, na Cash on Delivery kwa wateja waliopo Dar es Salaam.`
           }
         }
       ]

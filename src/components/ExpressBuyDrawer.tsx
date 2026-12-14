@@ -28,7 +28,7 @@ import {
   Check,
   Info
 } from 'lucide-react';
-import { Product, Order, StoreSettings, PaymentMethodSetting, formatTZS, formatToGMT3, BRAND_LOGO_URL } from '../types';
+import { Product, Order, StoreSettings, PaymentMethodSetting, formatTZS, formatToGMT3, BRAND_LOGO_URL, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 import { triggerHaptic } from '../utils/haptics';
 import { calculateWarrantyStatus } from '../utils/warranty';
 import { formatTzPhone } from '../utils/phoneFormat';
@@ -75,6 +75,10 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
   const [orbiPaymentOrder, setOrbiPaymentOrder] = useState<Order | null>(null);
 
   useEffect(() => {
+    if (!ORBI_PAY_ENABLED) {
+      setOrbiGatewayLive(false);
+      return;
+    }
     fetch('/api/payments/orbi-pay/config')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -194,7 +198,7 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
       const result = await createOrder(newOrderPayload);
       triggerHaptic('success');
       setCompletedOrder(result);
-      if ((paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
+      if (ORBI_PAY_ENABLED && (paymentMethod || '').toLowerCase().includes('orbi') && orbiGatewayLive) {
         setOrbiPaymentOrder(result);
       }
     } catch (err: any) {
@@ -285,10 +289,13 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                 const defaultMethods: PaymentMethodSetting[] = [
                   { id: '1', type: 'Bank Transfer', provider: 'CRDB Bank Tanzania PLC', accountName: 'Genuine Electronics Ltd', accountNumber: '0150 8829 4100', instructions: 'Transfer directly to CRDB account. Quote order number as payment reference.', isActive: true },
                   { id: '2', type: 'Mobile Money', provider: 'M-Pesa / Mixx By Yas / Airtel Money', accountName: 'Genuine Electronics Ltd', accountNumber: '0768 929 203', instructions: 'Pay via Till / Lipa Namba 0768 929 203.', isActive: true },
-                  { id: '3', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: true },
+                  ...(ORBI_PAY_ENABLED
+                    ? [{ id: '3', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: true }]
+                    : []),
                   { id: '4', type: 'Cash on Delivery', provider: 'Cash on Delivery / In-Store Pickup', accountName: 'Genuine Electronics Ltd', accountNumber: 'Pay Upon Delivery', instructions: 'Pay cash or mobile money upon receiving your order.', isActive: true }
                 ];
-                const methodsList = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0) ? storeSettings.paymentMethods : defaultMethods;
+                const rawMethodsList = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0) ? storeSettings.paymentMethods : defaultMethods;
+                const methodsList = ORBI_PAY_ENABLED ? rawMethodsList : rawMethodsList.filter((m) => !isOrbiPayMethod(m));
                 const qMethod = (completedOrder.paymentMethod || '').toLowerCase();
                 const selectedMethod = methodsList.find(m => {
                   const p = (m.provider || '').toLowerCase();
@@ -788,23 +795,31 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                               { id: '1', type: 'Bank Transfer', provider: 'CRDB Bank Tanzania PLC', accountName: 'Genuine Electronics Ltd', accountNumber: '0150 8829 4100', instructions: 'Transfer directly to CRDB account. Quote order number as reference.', isActive: true },
                               { id: '2', type: 'Mobile Money', provider: 'M-Pesa / Mixx By Yas / Airtel Money', accountName: 'Genuine Electronics Ltd', accountNumber: '0768 929 203', instructions: 'Pay via Till / Lipa Namba 0768 929 203.', isActive: true },
                               { id: '3', type: 'Cash on Delivery', provider: 'Cash on Delivery / In-Store Pickup', accountName: 'Genuine Electronics Ltd', accountNumber: 'Pay Upon Delivery', instructions: 'Pay cash or mobile money upon receiving your order.', isActive: true },
-                              { id: '4', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: false }
+                              ...(ORBI_PAY_ENABLED
+                                ? [{ id: '4', type: 'Orbi Pay', provider: 'Orbi Pay Wallet', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay barcode or wallet ID.', isActive: false }]
+                                : [])
                             ];
 
-                        const hasOrbi = configured.some(pm => (pm.provider + ' ' + pm.type + ' ' + (pm.id || '')).toLowerCase().includes('orbi'));
-                        if (!hasOrbi) {
-                          configured.push({
-                            id: 'orbi-pay-upcoming',
-                            type: 'Orbi Pay',
-                            provider: 'Orbi Pay Wallet',
-                            accountName: 'Genuine Electronics Ltd',
-                            accountNumber: 'ORBI-9901',
-                            instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)',
-                            isActive: false
-                          });
+                        if (ORBI_PAY_ENABLED) {
+                          const hasOrbi = configured.some(pm => isOrbiPayMethod(pm));
+                          if (!hasOrbi) {
+                            configured.push({
+                              id: 'orbi-pay-upcoming',
+                              type: 'Orbi Pay',
+                              provider: 'Orbi Pay Wallet',
+                              accountName: 'Genuine Electronics Ltd',
+                              accountNumber: 'ORBI-9901',
+                              instructions: 'Instant Escrow Gateway by Orbi Fintech (Under Launch)',
+                              isActive: false
+                            });
+                          }
                         }
 
-                        return configured.map((pm) => {
+                        const visibleMethods = ORBI_PAY_ENABLED
+                          ? configured
+                          : configured.filter((pm) => !isOrbiPayMethod(pm));
+
+                        return visibleMethods.map((pm) => {
                           const getPaymentColor = (provider: string) => {
                             const p = String(provider || "").toLowerCase();
                             if (p.includes('m-pesa')) return 'text-red-500';
@@ -961,7 +976,7 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
       )}
 
       {/* Live Online Orbi Pay Gateway Modal */}
-      {orbiPaymentOrder && (
+      {ORBI_PAY_ENABLED && orbiPaymentOrder && (
         <OrbiPayAutoModal
           isOpen={Boolean(orbiPaymentOrder)}
           onClose={() => setOrbiPaymentOrder(null)}

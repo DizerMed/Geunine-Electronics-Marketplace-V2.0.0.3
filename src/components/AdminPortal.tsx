@@ -11286,14 +11286,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           ))}
                         </datalist>
 
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold flex-wrap">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold flex-wrap relative">
                           <div className="flex items-center gap-1.5">
                             <User className="w-3.5 h-3.5 text-blue-500" />
                             <span className={textTitle}>Customer Info & Intelligence</span>
                           </div>
-                          <div className="flex items-center gap-2 relative">
+                          <div className="flex items-center gap-2">
                             {unifiedCustomerDirectory.length > 0 && (
-                              <div className="relative">
+                              <div>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -11312,72 +11312,81 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 </button>
 
                                 {posCustomerPickerOpen && (
-                                  <div className={`absolute right-0 top-full mt-1.5 w-72 sm:w-80 rounded-2xl border shadow-2xl z-40 overflow-hidden ${
-                                    isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
-                                  }`}>
-                                    <div className="p-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
-                                      <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
-                                      <input
-                                        type="text"
-                                        autoFocus
-                                        value={posCustomerPickerSearch}
-                                        onChange={(e) => setPosCustomerPickerSearch(e.target.value)}
-                                        placeholder="Search name, phone, email..."
-                                        className={`w-full text-xs px-1.5 py-1 bg-transparent outline-none font-medium ${textTitle}`}
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => setPosCustomerPickerOpen(false)}
-                                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"
-                                      >
-                                        <X className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                    <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                                      {filteredDirectory.length === 0 ? (
-                                        <div className={`p-3 text-center text-[11px] ${textSub}`}>
-                                          No customers match "{posCustomerPickerSearch}"
-                                        </div>
-                                      ) : (
-                                        filteredDirectory.map((cust) => (
-                                          <button
-                                            key={cust.key}
-                                            type="button"
-                                            onClick={() => {
-                                              setPosCustomerName(cust.name || '');
-                                              setPosCustomerPhone(cust.phone || '');
-                                              setPosCustomerEmail(cust.email || '');
-                                              setPosCustomerPickerOpen(false);
-                                              setPosCustomerPickerSearch('');
-                                              triggerHaptic('light');
-                                            }}
-                                            className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                                              isDark ? 'hover:bg-slate-800/80' : 'hover:bg-slate-50'
-                                            }`}
-                                          >
-                                            <div className="min-w-0 flex-1">
-                                              <div className="flex items-center gap-1.5">
-                                                <span className={`font-bold text-xs truncate ${textTitle}`}>{cust.name}</span>
-                                                {cust.isRegistered && (
-                                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-black shrink-0">
-                                                    Registered
-                                                  </span>
-                                                )}
+                                  <>
+                                    <div
+                                      className="fixed inset-0 z-30"
+                                      onClick={() => setPosCustomerPickerOpen(false)}
+                                    />
+                                    <div className={`absolute left-0 right-0 top-full mt-1.5 w-full rounded-2xl border shadow-2xl z-40 overflow-hidden ${
+                                      isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+                                    }`}>
+                                      <div className="p-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
+                                        <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
+                                        <input
+                                          type="text"
+                                          autoFocus
+                                          value={posCustomerPickerSearch}
+                                          onChange={(e) => setPosCustomerPickerSearch(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setPosCustomerPickerOpen(false);
+                                          }}
+                                          placeholder="Search name, phone, email..."
+                                          className={`w-full min-w-0 text-xs px-1.5 py-1 bg-transparent outline-none font-medium ${textTitle}`}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => setPosCustomerPickerOpen(false)}
+                                          className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 shrink-0 cursor-pointer"
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                      <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                                        {filteredDirectory.length === 0 ? (
+                                          <div className={`p-3 text-center text-[11px] ${textSub}`}>
+                                            No customers match "{posCustomerPickerSearch}"
+                                          </div>
+                                        ) : (
+                                          filteredDirectory.map((cust) => (
+                                            <button
+                                              key={cust.key}
+                                              type="button"
+                                              onClick={() => {
+                                                setPosCustomerName(cust.name || '');
+                                                setPosCustomerPhone(cust.phone || '');
+                                                setPosCustomerEmail(cust.email || '');
+                                                setPosCustomerPickerOpen(false);
+                                                setPosCustomerPickerSearch('');
+                                                triggerHaptic('light');
+                                              }}
+                                              className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                                isDark ? 'hover:bg-slate-800/80' : 'hover:bg-slate-50'
+                                              }`}
+                                            >
+                                              <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                  <span className={`font-bold text-xs truncate ${textTitle}`}>{cust.name}</span>
+                                                  {cust.isRegistered && (
+                                                    <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-black shrink-0">
+                                                      Registered
+                                                    </span>
+                                                  )}
+                                                </div>
+                                                <div className={`text-[10px] truncate ${textSub}`}>
+                                                  {cust.phone || cust.email || 'No phone/email'}
+                                                </div>
                                               </div>
-                                              <div className={`text-[10px] truncate ${textSub}`}>
-                                                {cust.phone || cust.email || 'No phone/email'}
-                                              </div>
-                                            </div>
-                                            {cust.isRegistered && cust.outstandingDebit > 0 && (
-                                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-black whitespace-nowrap shrink-0">
-                                                Debit {formatTZS(cust.outstandingDebit)}
-                                              </span>
-                                            )}
-                                          </button>
-                                        ))
-                                      )}
+                                              {cust.isRegistered && cust.outstandingDebit > 0 && (
+                                                <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-black whitespace-nowrap shrink-0">
+                                                  Debit {formatTZS(cust.outstandingDebit)}
+                                                </span>
+                                              )}
+                                            </button>
+                                          ))
+                                        )}
+                                      </div>
                                     </div>
-                                  </div>
+                                  </>
                                 )}
                               </div>
                             )}
@@ -11398,7 +11407,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </div>
 
                         {/* Responsive native inputs with standard autoComplete tokens for mobile auto-fill keyboards */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           <div>
                             <label htmlFor="pos-customer-name-input" className="sr-only">Customer Full Name</label>
                             <input

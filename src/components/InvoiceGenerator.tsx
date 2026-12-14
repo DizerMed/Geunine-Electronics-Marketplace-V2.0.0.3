@@ -163,11 +163,6 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     customerOutstandingLoansCount,
   ]);
 
-  const showRegisteredCustomerDebit =
-    docType !== 'delivery' &&
-    customerDebitSummary.isRegistered &&
-    customerDebitSummary.totalOutstandingDebit > 0;
-
   const measureRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -178,7 +173,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       pageNumber: 1,
       isFirstPage: true,
       items: orderItems.map((item, idx) => ({ item, originalIndex: idx })),
-      includeLoan: docType !== 'delivery' && (Boolean(order.isLoan) || showRegisteredCustomerDebit),
+      includeLoan: docType !== 'delivery' && Boolean(order.isLoan),
       includeTotals: true,
       includePaymentOrSig: true,
       includeFooterSeal: true,
@@ -396,6 +391,16 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
   const grandTotal = taxAnalysis.totalBeforeExtra + extraCostsTotal;
 
+  const showQuotationDebitStatement =
+    docType === 'proforma' &&
+    customerDebitSummary.isRegistered &&
+    customerDebitSummary.otherOutstandingDebit > 0;
+
+  const priorOutstandingDebit = Math.max(0, customerDebitSummary.otherOutstandingDebit || 0);
+  const currentQuotationPaid = Math.max(0, Number(order.paidAmount ?? order.paid_amount ?? 0) || 0);
+  const currentQuotationOrderAmount = Math.max(0, grandTotal - currentQuotationPaid);
+  const projectedTotalDebit = currentQuotationOrderAmount + priorOutstandingDebit;
+
   const cleanOrderNo = (order.id || 'ORDER').replace('#', '');
   const currentDocRef = docType === 'delivery'
     ? `DN-${cleanOrderNo}`
@@ -438,6 +443,27 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     } catch {
       return invoiceValidUntil;
     }
+  })();
+
+  const quotationValidityDaysLabel = (() => {
+    if (!invoiceValidUntil) return '';
+    const toUtcDayMs = (dateInput: string): number | null => {
+      const clean = String(dateInput || '').trim();
+      if (!clean) return null;
+      const ymdMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (ymdMatch) {
+        return Date.UTC(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]));
+      }
+      const parsed = new Date(clean);
+      if (isNaN(parsed.getTime())) return null;
+      return Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate());
+    };
+    const issueDayMs = toUtcDayMs(invoiceDate || order.createdAt || '');
+    const expiryDayMs = toUtcDayMs(invoiceValidUntil);
+    if (issueDayMs === null || expiryDayMs === null) return quotationValidUntil;
+    const diffDays = Math.round((expiryDayMs - issueDayMs) / 86400000);
+    if (diffDays < 0) return quotationValidUntil;
+    return `${diffDays} ${diffDays === 1 ? 'Day' : 'Days'}`;
   })();
 
   const defaultPaymentMethods = [
@@ -555,10 +581,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     const headerP1H = getHeight('[data-measure="header-p1"]');
     const headerContH = getHeight('[data-measure="header-cont"]');
     const theadH = getHeight('[data-measure="thead"]');
-    const loanH =
-      docType !== 'delivery' && (order.isLoan || showRegisteredCustomerDebit)
-        ? getHeight('[data-measure="loan"]')
-        : 0;
+    const loanH = docType !== 'delivery' && order.isLoan ? getHeight('[data-measure="loan"]') : 0;
     const totalsH = getHeight('[data-measure="totals"]');
     const paymentOrSigH = getHeight('[data-measure="payment-or-sig"]');
     const footerSealH = getHeight('[data-measure="footer-seal"]');
@@ -730,7 +753,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       }
       return plans;
     });
-  }, [docType, order.isLoan, orderItems, showRegisteredCustomerDebit, customerDebitSummary.totalOutstandingDebit]);
+  }, [docType, order.isLoan, orderItems]);
 
   useLayoutEffect(() => {
     computePagination();
@@ -756,8 +779,8 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     invoiceValidUntil,
     selectedMethod?.id,
     activeVatPercentage,
-    showRegisteredCustomerDebit,
-    customerDebitSummary.totalOutstandingDebit,
+    showQuotationDebitStatement,
+    projectedTotalDebit,
   ]);
 
   /**
@@ -1228,8 +1251,11 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         }
         if (discountAmount > 0) msg += `Discount: -${formatTZS(discountAmount)}\n`;
         msg += `💰 *TOTAL: ${formatTZS(grandTotal)}*\n`;
-        if (showRegisteredCustomerDebit) {
-          msg += `📌 *Account Outstanding Debit: ${formatTZS(customerDebitSummary.totalOutstandingDebit)}*\n`;
+        if (showQuotationDebitStatement) {
+          msg += `--------------------------------\n*ACCOUNT BALANCE & DEBIT:*\n`;
+          msg += `Current Invoice Order: ${formatTZS(currentQuotationOrderAmount)}\n`;
+          msg += `Outstanding Balance: +${formatTZS(priorOutstandingDebit)}\n`;
+          msg += `💰 *Total Invoice Debit (Will Be):* ${formatTZS(projectedTotalDebit)}\n`;
         }
         if (selectedSalePaymentAccounts.length > 0) {
           msg += `--------------------------------\n*PAYMENT ACCOUNT:*\n`;
@@ -1349,9 +1375,12 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       if (order.loanDueDate) msg += `Repayment Due: ${order.loanDueDate}\n`;
     }
 
-    if (showRegisteredCustomerDebit) {
+    if (showQuotationDebitStatement) {
       msg += `----------------------------------------\n`;
-      msg += `📌 *REGISTERED ACCOUNT OUTSTANDING DEBIT:* ${formatTZS(customerDebitSummary.totalOutstandingDebit)}\n`;
+      msg += `📋 *ACCOUNT BALANCE & DEBIT STATEMENT:*\n`;
+      msg += `Current Invoice Order: ${formatTZS(currentQuotationOrderAmount)}\n`;
+      msg += `Outstanding Balance: +${formatTZS(priorOutstandingDebit)}\n`;
+      msg += `💰 *Total Invoice Debit (Will Be):* ${formatTZS(projectedTotalDebit)}\n`;
     }
 
     if (selectedMethod) {
@@ -1805,10 +1834,10 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                   </span>
                 </div>
               )}
-              {docType === 'proforma' && quotationValidUntil && (
+              {docType === 'proforma' && quotationValidityDaysLabel && (
                 <div className="flex justify-between items-center gap-2">
                   <span className="text-slate-600 font-medium">Quotation Validity:</span>
-                  <span className="font-bold text-blue-900">Valid Until {quotationValidUntil}</span>
+                  <span className="font-bold text-blue-900">{quotationValidityDaysLabel}</span>
                 </div>
               )}
               {order.courierName && (
@@ -1978,7 +2007,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   );
 
   const renderLoanSection = () => {
-    if (docType === 'delivery' || (!order.isLoan && !showRegisteredCustomerDebit)) return null;
+    if (docType === 'delivery' || !order.isLoan) return null;
 
     const total = Number(order.totalAmount ?? 0);
     const repayments = order.loanRepayments || [];
@@ -2004,79 +2033,42 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     }
 
     return (
-      <div className="space-y-2.5 keep-together">
-        {order.isLoan && (
-          <div className="p-3.5 bg-amber-50/90 rounded-2xl border border-amber-200 text-[11px] space-y-2.5">
-            <div className="flex items-center justify-between font-extrabold text-amber-950">
-              <span>{docType === 'proforma' ? 'PROPOSED CREDIT & INSTALLMENT STRUCTURE' : 'CREDIT & INSTALLMENT LOAN AGREEMENT'}</span>
-              <span className={`text-[10px] uppercase px-2 py-0.5 rounded border font-black ${badgeClass}`}>
-                {statusLabel}
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-2.5 text-slate-800 pt-1 border-t border-amber-200/60">
-              <div>
-                <span className="text-slate-500 text-[10px] block font-medium">Down Payment:</span>
-                <strong className="text-slate-900 font-bold">{formatTZS(initialDeposit)}</strong>
-              </div>
-              <div>
-                <span className="text-slate-500 text-[10px] block font-medium">Total Paid:</span>
-                <strong className="text-emerald-800 font-black">{formatTZS(totalPaid)}</strong>
-              </div>
-              <div>
-                <span className="text-slate-500 text-[10px] block font-medium">Remaining Balance:</span>
-                <strong className="text-rose-900 font-black">{formatTZS(remainingBalance)}</strong>
-              </div>
-              <div>
-                <span className="text-slate-500 text-[10px] block font-medium">Repayment Due:</span>
-                <strong className="text-slate-900 font-bold">{dueDate || 'In 30 Days'}</strong>
-              </div>
-            </div>
-
-            {repayments.length > 0 && (
-              <div className="pt-2 border-t border-amber-200/60 text-[10px] space-y-1">
-                <span className="font-bold text-amber-950 uppercase">Installment Payments History ({repayments.length}):</span>
-                <div className="space-y-0.5 pl-1">
-                  {repayments.map((rep, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-slate-700 font-medium">
-                      <span>• {rep.date ? formatToGMT3(rep.date).split(',')[0] : 'Payment'} ({rep.paymentMethod || 'Cash'})</span>
-                      <span className="font-bold text-emerald-700">+{formatTZS(rep.amount)}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+      <div className="p-3.5 bg-amber-50/90 rounded-2xl border border-amber-200 text-[11px] keep-together space-y-2.5">
+        <div className="flex items-center justify-between font-extrabold text-amber-950">
+          <span>{docType === 'proforma' ? 'PROPOSED CREDIT & INSTALLMENT STRUCTURE' : 'CREDIT & INSTALLMENT LOAN AGREEMENT'}</span>
+          <span className={`text-[10px] uppercase px-2 py-0.5 rounded border font-black ${badgeClass}`}>
+            {statusLabel}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-2.5 text-slate-800 pt-1 border-t border-amber-200/60">
+          <div>
+            <span className="text-slate-500 text-[10px] block font-medium">Down Payment:</span>
+            <strong className="text-slate-900 font-bold">{formatTZS(initialDeposit)}</strong>
           </div>
-        )}
+          <div>
+            <span className="text-slate-500 text-[10px] block font-medium">Total Paid:</span>
+            <strong className="text-emerald-800 font-black">{formatTZS(totalPaid)}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500 text-[10px] block font-medium">Remaining Balance:</span>
+            <strong className="text-rose-900 font-black">{formatTZS(remainingBalance)}</strong>
+          </div>
+          <div>
+            <span className="text-slate-500 text-[10px] block font-medium">Repayment Due:</span>
+            <strong className="text-slate-900 font-bold">{dueDate || 'In 30 Days'}</strong>
+          </div>
+        </div>
 
-        {showRegisteredCustomerDebit && (
-          <div className="p-3 bg-rose-50/90 rounded-2xl border border-rose-200 text-[11px] flex items-center justify-between gap-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2 font-extrabold text-rose-950 uppercase tracking-wide text-[10px]">
-                <span>Registered Customer Account Debit</span>
-                {customerDebitSummary.unpaidCount > 0 && (
-                  <span className="bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.2 rounded font-black text-[9px]">
-                    {customerDebitSummary.unpaidCount} Open Balance{customerDebitSummary.unpaidCount > 1 ? 's' : ''}
-                  </span>
-                )}
-                {customerDebitSummary.overdueCount > 0 && (
-                  <span className="bg-rose-600 text-white px-1.5 py-0.2 rounded font-black text-[9px]">
-                    {customerDebitSummary.overdueCount} Overdue
-                  </span>
-                )}
-              </div>
-              {order.isLoan &&
-                customerDebitSummary.otherOutstandingDebit > 0 &&
-                customerDebitSummary.otherOutstandingDebit < customerDebitSummary.totalOutstandingDebit && (
-                  <p className="text-[10px] text-rose-800 font-medium">
-                    Includes {formatTZS(customerDebitSummary.otherOutstandingDebit)} prior unpaid account debit plus current invoice balance.
-                  </p>
-                )}
-            </div>
-            <div className="text-right shrink-0">
-              <span className="text-[9.5px] font-bold uppercase text-rose-700 block">Total Account Debit</span>
-              <span className="text-sm font-black text-rose-900 tabular-nums">
-                {formatTZS(customerDebitSummary.totalOutstandingDebit)}
-              </span>
+        {repayments.length > 0 && (
+          <div className="pt-2 border-t border-amber-200/60 text-[10px] space-y-1">
+            <span className="font-bold text-amber-950 uppercase">Installment Payments History ({repayments.length}):</span>
+            <div className="space-y-0.5 pl-1">
+              {repayments.map((rep, idx) => (
+                <div key={idx} className="flex justify-between items-center text-slate-700 font-medium">
+                  <span>• {rep.date ? formatToGMT3(rep.date).split(',')[0] : 'Payment'} ({rep.paymentMethod || 'Cash'})</span>
+                  <span className="font-bold text-emerald-700">+{formatTZS(rep.amount)}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -2125,85 +2117,138 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         </div>
       </div>
     ) : (
-      <div className="flex flex-row justify-between items-start gap-4 keep-together">
-        <div className="text-[11px] text-slate-700 flex-1 max-w-sm bg-slate-50 p-3 rounded-xl border border-slate-300 space-y-1">
-          <p className="font-bold text-slate-900 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-blue-700" />
-            {docType === 'proforma' ? 'Proforma Quotation Terms & Service Guarantee' : '1-Year Genuine Warranty & Service Guarantee'}
-          </p>
-          <p className="text-[10px] text-slate-600 leading-relaxed">
-            {docType === 'proforma'
-              ? quotationValidUntil
-                ? `This quotation is valid until ${quotationValidUntil}. Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.`
-                : 'Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.'
-              : 'All Genuine Electronics products include an official 1-Year manufacturer warranty and local Dar es Salaam service support. Please retain this physical tax invoice for servicing, warranty verifications, and insurance claims.'}
-          </p>
-        </div>
+      <div className="space-y-3 keep-together">
+        <div className="flex flex-row justify-between items-start gap-4">
+          <div className="text-[11px] text-slate-700 flex-1 max-w-sm bg-slate-50 p-3 rounded-xl border border-slate-300 space-y-1">
+            <p className="font-bold text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-blue-700" />
+              {docType === 'proforma' ? 'Proforma Quotation Terms & Service Guarantee' : '1-Year Genuine Warranty & Service Guarantee'}
+            </p>
+            <p className="text-[10px] text-slate-600 leading-relaxed">
+              {docType === 'proforma'
+                ? quotationValidUntil
+                  ? `This quotation is valid until ${quotationValidUntil}. Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.`
+                  : 'Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.'
+                : 'All Genuine Electronics products include an official 1-Year manufacturer warranty and local Dar es Salaam service support. Please retain this physical tax invoice for servicing, warranty verifications, and insurance claims.'}
+            </p>
+          </div>
 
-        <div className="w-80 shrink-0 bg-white p-3.5 rounded-xl border-2 border-slate-900 space-y-2 text-[11px]">
-          {taxAnalysis.isMixed && taxAnalysis.taxAmount > 0 ? (
-            <>
-              <div className="flex justify-between text-slate-700">
-                <span className="font-medium">1. Taxable Subtotal (Net):</span>
-                <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.taxableNetSubtotal)}</span>
-              </div>
-              <div className="flex justify-between text-slate-700">
-                <span className="font-medium">2. Non-VAT / Exempt Subtotal:</span>
-                <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.exemptSubtotal)}</span>
-              </div>
-              <div className="flex justify-between text-slate-700">
-                <span className="font-medium">VAT ({activeVatPercentage}% on Taxable):</span>
-                <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.taxAmount)}</span>
-              </div>
-              <div className="flex justify-between text-slate-800 pt-1 border-t border-dotted border-slate-300 font-bold">
-                <span>Total Net Subtotal:</span>
-                <span>{formatTZS(taxAnalysis.netSubtotal)}</span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex justify-between text-slate-700">
-                <span className="font-medium">
-                  {includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? 'Subtotal (Excl. Tax):' : 'Subtotal:'}
-                </span>
-                <span className="font-bold text-slate-900">{formatTZS(calculatedSubtotal)}</span>
-              </div>
-
-              {includeVat && activeVatPercentage > 0 && calculatedTax > 0 && (
+          <div className="w-80 shrink-0 bg-white p-3.5 rounded-xl border-2 border-slate-900 space-y-2 text-[11px]">
+            {taxAnalysis.isMixed && taxAnalysis.taxAmount > 0 ? (
+              <>
                 <div className="flex justify-between text-slate-700">
-                  <span className="font-medium">VAT ({activeVatPercentage}% Incl.):</span>
-                  <span className="font-bold text-slate-900">{formatTZS(calculatedTax)}</span>
+                  <span className="font-medium">1. Taxable Subtotal (Net):</span>
+                  <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.taxableNetSubtotal)}</span>
                 </div>
-              )}
-            </>
-          )}
+                <div className="flex justify-between text-slate-700">
+                  <span className="font-medium">2. Non-VAT / Exempt Subtotal:</span>
+                  <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.exemptSubtotal)}</span>
+                </div>
+                <div className="flex justify-between text-slate-700">
+                  <span className="font-medium">VAT ({activeVatPercentage}% on Taxable):</span>
+                  <span className="font-bold text-slate-900">{formatTZS(taxAnalysis.taxAmount)}</span>
+                </div>
+                <div className="flex justify-between text-slate-800 pt-1 border-t border-dotted border-slate-300 font-bold">
+                  <span>Total Net Subtotal:</span>
+                  <span>{formatTZS(taxAnalysis.netSubtotal)}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex justify-between text-slate-700">
+                  <span className="font-medium">
+                    {includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? 'Subtotal (Excl. Tax):' : 'Subtotal:'}
+                  </span>
+                  <span className="font-bold text-slate-900">{formatTZS(calculatedSubtotal)}</span>
+                </div>
 
-          {discountAmount > 0 && (
-            <div className="flex justify-between text-emerald-700">
-              <span className="font-medium">Discount Applied:</span>
-              <span className="font-bold">-{formatTZS(discountAmount)}</span>
-            </div>
-          )}
+                {includeVat && activeVatPercentage > 0 && calculatedTax > 0 && (
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">VAT ({activeVatPercentage}% Incl.):</span>
+                    <span className="font-bold text-slate-900">{formatTZS(calculatedTax)}</span>
+                  </div>
+                )}
+              </>
+            )}
 
-          {orderExtraCosts.length > 0 ? (
-            orderExtraCosts.map((cost, cIdx) => (
-              <div key={cIdx} className="flex justify-between text-slate-700">
-                <span className="font-medium">{cost.name || 'Additional Service'}:</span>
-                <span className="font-bold text-slate-900">+{formatTZS(cost.amount)}</span>
+            {discountAmount > 0 && (
+              <div className="flex justify-between text-emerald-700">
+                <span className="font-medium">Discount Applied:</span>
+                <span className="font-bold">-{formatTZS(discountAmount)}</span>
               </div>
-            ))
-          ) : extraCostsTotal > 0 ? (
-            <div className="flex justify-between text-slate-700">
-              <span className="font-medium">Delivery & Handling:</span>
-              <span className="font-bold text-slate-900">+{formatTZS(extraCostsTotal)}</span>
-            </div>
-          ) : null}
+            )}
 
-          <div className="flex justify-between pt-2 border-t-2 border-slate-900 font-black text-base text-slate-900 bg-slate-100 p-2 rounded">
-            <span>{docType === 'proforma' ? 'QUOTED TOTAL:' : 'GRAND TOTAL:'}</span>
-            <span>{formatTZS(grandTotal)}</span>
+            {orderExtraCosts.length > 0 ? (
+              orderExtraCosts.map((cost, cIdx) => (
+                <div key={cIdx} className="flex justify-between text-slate-700">
+                  <span className="font-medium">{cost.name || 'Additional Service'}:</span>
+                  <span className="font-bold text-slate-900">+{formatTZS(cost.amount)}</span>
+                </div>
+              ))
+            ) : extraCostsTotal > 0 ? (
+              <div className="flex justify-between text-slate-700">
+                <span className="font-medium">Delivery & Handling:</span>
+                <span className="font-bold text-slate-900">+{formatTZS(extraCostsTotal)}</span>
+              </div>
+            ) : null}
+
+            <div className="flex justify-between pt-2 border-t-2 border-slate-900 font-black text-base text-slate-900 bg-slate-100 p-2 rounded">
+              <span>{docType === 'proforma' ? 'QUOTED TOTAL:' : 'GRAND TOTAL:'}</span>
+              <span>{formatTZS(grandTotal)}</span>
+            </div>
           </div>
         </div>
+
+        {showQuotationDebitStatement && (
+          <div className="rounded-xl border-2 border-slate-900 overflow-hidden bg-white">
+            <div className="bg-slate-900 text-white px-3.5 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CreditCard className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="text-[10px] font-black uppercase tracking-wider">
+                  Customer Account Balance & Debit Projection
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {customerDebitSummary.unpaidCount > 0 && (
+                  <span className="text-[9px] font-extrabold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
+                    {customerDebitSummary.unpaidCount} Open Balance{customerDebitSummary.unpaidCount > 1 ? 's' : ''}
+                  </span>
+                )}
+                {customerDebitSummary.overdueCount > 0 && (
+                  <span className="text-[9px] font-black px-2 py-0.5 rounded bg-amber-400 text-slate-950">
+                    {customerDebitSummary.overdueCount} Overdue
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 divide-x divide-slate-200 text-[11px]">
+              <div className="px-3.5 py-2.5 bg-white">
+                <span className="text-[9.5px] font-bold uppercase tracking-wide text-slate-500 block">
+                  Current Invoice Order
+                </span>
+                <span className="text-sm font-black text-slate-900 tabular-nums mt-0.5 block">
+                  {formatTZS(currentQuotationOrderAmount)}
+                </span>
+              </div>
+              <div className="px-3.5 py-2.5 bg-slate-50/70">
+                <span className="text-[9.5px] font-bold uppercase tracking-wide text-slate-500 block">
+                  Outstanding Balance
+                </span>
+                <span className="text-sm font-black text-amber-700 tabular-nums mt-0.5 block">
+                  + {formatTZS(priorOutstandingDebit)}
+                </span>
+              </div>
+              <div className="px-3.5 py-2.5 bg-slate-100">
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wide text-slate-700 block">
+                  Total Invoice Debit (Will Be)
+                </span>
+                <span className="text-base font-black text-slate-900 tabular-nums mt-0.5 block">
+                  {formatTZS(projectedTotalDebit)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     )
   );
@@ -2868,19 +2913,29 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 </div>
               </div>
             )}
-            {showRegisteredCustomerDebit && (
-              <div className="p-2 bg-rose-50/90 rounded-xl border border-rose-200 text-[9.5px] space-y-0.5">
-                <div className="flex justify-between items-center font-extrabold text-rose-950">
-                  <span>REGISTERED ACCOUNT DEBIT</span>
+            {showQuotationDebitStatement && (
+              <div className="bg-white rounded-xl border-2 border-slate-900 overflow-hidden text-[9.5px]">
+                <div className="bg-slate-900 text-white px-2.5 py-1.5 flex items-center justify-between gap-2 font-black uppercase text-[8.5px] tracking-wider">
+                  <span>Account Balance & Debit</span>
                   {customerDebitSummary.unpaidCount > 0 && (
-                    <span className="text-[8px] font-black bg-rose-100 text-rose-800 border border-rose-300 px-1 rounded">
+                    <span className="text-[7.5px] bg-slate-800 border border-slate-700 px-1.5 py-0.2 rounded text-slate-200">
                       {customerDebitSummary.unpaidCount} Open
                     </span>
                   )}
                 </div>
-                <div className="flex justify-between font-black text-rose-900">
-                  <span>Total Balance Due:</span>
-                  <span className="tabular-nums">{formatTZS(customerDebitSummary.totalOutstandingDebit)}</span>
+                <div className="px-2.5 py-2 space-y-1">
+                  <div className="flex justify-between text-slate-700">
+                    <span className="font-medium">Current Invoice Order:</span>
+                    <strong className="text-slate-900 tabular-nums">{formatTZS(currentQuotationOrderAmount)}</strong>
+                  </div>
+                  <div className="flex justify-between text-amber-800">
+                    <span className="font-medium">Outstanding Balance:</span>
+                    <strong className="tabular-nums">+ {formatTZS(priorOutstandingDebit)}</strong>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center px-2.5 py-1.5 border-t-2 border-slate-900 bg-slate-100 font-black text-slate-900">
+                  <span className="text-[9.5px] uppercase">Total Debit (Will Be):</span>
+                  <span className="text-[11px] tabular-nums">{formatTZS(projectedTotalDebit)}</span>
                 </div>
               </div>
             )}
@@ -3109,7 +3164,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             true
           )}
         </div>
-        {docType !== 'delivery' && (order.isLoan || showRegisteredCustomerDebit) && (
+        {docType !== 'delivery' && order.isLoan && (
           <div data-measure="loan" className="mt-3">{renderLoanSection()}</div>
         )}
         <div data-measure="totals" className="mt-3">{renderTotalsSection()}</div>

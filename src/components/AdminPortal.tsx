@@ -12508,6 +12508,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           ...(quotationExpiry.validUntil ? { validUntil: quotationExpiry.validUntil } : {}),
                           customerName: posCustomerName || posLinkedOrder?.customerName || 'Walk-in Customer',
                           customerEmail: posCustomerEmail || posLinkedOrder?.customerEmail || '',
+                          customerPhone: posCustomerPhone || posLinkedOrder?.customerPhone || posLinkedOrder?.phone || '',
                           phone: posCustomerPhone || posLinkedOrder?.customerPhone || posLinkedOrder?.phone || '',
                           shippingAddress: posLinkedOrder?.shippingAddress || 'In-Store POS',
                           items: proformaItems,

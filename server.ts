@@ -2002,20 +2002,36 @@ app.post('/api/auth/signup', async (req, res) => {
         if (!error && data?.user) {
           markSupabaseSuccess();
           createdId = data.user.id;
-          // Also persist user profile in profiles table
+          const nowIso = new Date().toISOString();
+          const profileRecord = {
+            id: data.user.id,
+            email: cleanEmail,
+            full_name: cleanName,
+            fullName: cleanName,
+            role,
+            created_at: nowIso,
+            createdAt: nowIso,
+            updated_at: nowIso,
+            updatedAt: nowIso
+          };
+
+          // Persist user profile in memoryStore, disk DB, and Supabase
+          if (!memoryStore['profiles']) memoryStore['profiles'] = {};
+          memoryStore['profiles'][data.user.id] = profileRecord;
+          saveDiskDb();
+
           try {
-            await withTimeout(
-              supabase.from('profiles').upsert({
-                id: data.user.id,
-                email: cleanEmail,
-                full_name: cleanName,
-                role,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString()
-              }),
-              3500
-            );
+            await safeSupabaseUpsert(supabase, 'profiles', profileRecord);
           } catch (_) {}
+
+          broadcastEvent({
+            type: 'COLLECTION_UPDATE',
+            collection: 'profiles',
+            action: 'ADD',
+            id: data.user.id,
+            item: normalizeFromSupabase('profiles', profileRecord),
+            timestamp: Date.now()
+          });
 
           const serverToken = issueAuthSessionToken({
             id: data.user.id,
@@ -2070,14 +2086,24 @@ app.post('/api/auth/signup', async (req, res) => {
       fullName: cleanName
     };
     if (!memoryStore['profiles']) memoryStore['profiles'] = {};
-    (memoryStore['profiles'] as Record<string, any>)[createdId] = {
+    const localProfileRecord = {
       id: createdId,
       email: cleanEmail,
       full_name: cleanName,
+      fullName: cleanName,
       role,
       createdAt: new Date().toISOString()
     };
+    (memoryStore['profiles'] as Record<string, any>)[createdId] = localProfileRecord;
     saveDiskDb();
+    broadcastEvent({
+      type: 'COLLECTION_UPDATE',
+      collection: 'profiles',
+      action: 'ADD',
+      id: createdId,
+      item: normalizeFromSupabase('profiles', localProfileRecord),
+      timestamp: Date.now()
+    });
 
     const user = {
       id: createdId,
@@ -4110,6 +4136,35 @@ async function syncRelationalPOSItems(supabase: any, sqlTable: string, parentId:
   }
 }
 
+async function safeUpdateSupabaseProductStock(supabase: any, productData: any) {
+  if (!supabase || !productData?.id) return;
+  const stockVal = Math.max(0, Number(productData.stock) || 0);
+  try {
+    const updatePayload: Record<string, any> = { stock: stockVal };
+    if (productData.costPrice !== undefined && Number(productData.costPrice) > 0) {
+      updatePayload.cost_price = Number(productData.costPrice);
+    }
+    const { error } = await withTimeout(
+      supabase.from('products').update(updatePayload).eq('id', productData.id),
+      3500
+    ) as any;
+    if (!error) {
+      markSupabaseSuccess();
+      return;
+    }
+    console.warn(`[Supabase Stock Update Warning] ${productData.id}:`, error.message || error);
+    const { error: upsertErr } = await safeSupabaseUpsert(supabase, 'products', {
+      ...productData,
+      stock: stockVal
+    });
+    if (upsertErr) {
+      console.warn(`[Supabase Stock Fallback Error] ${productData.id}:`, upsertErr.message);
+    }
+  } catch (e: any) {
+    console.warn(`[Supabase Stock Exception] ${productData.id}:`, e?.message || e);
+  }
+}
+
 async function syncStockFromInventoryMovement(colName: string, item: any) {
   if (!item || !Array.isArray(item.items)) return;
   const isPurchase = colName === 'purchases';
@@ -4136,7 +4191,7 @@ async function syncStockFromInventoryMovement(colName: string, item: any) {
     }
 
     if (existingProduct) {
-      let currentStock = Number(existingProduct.stock) || 0;
+      const currentStock = Number(existingProduct.stock) || 0;
       let newStock = currentStock;
 
       if (isPurchase) {
@@ -4154,18 +4209,11 @@ async function syncStockFromInventoryMovement(colName: string, item: any) {
       }
 
       existingProduct.stock = newStock;
+      existingProduct.updatedAt = new Date().toISOString();
       memoryStore['products'][prodId] = existingProduct;
 
       if (supabase) {
-        try {
-          await supabase.from('products').update({
-            stock: newStock,
-            cost_price: existingProduct.costPrice || 0,
-            updated_at: new Date().toISOString()
-          }).eq('id', prodId);
-        } catch (e) {
-          console.warn('Failed to update product stock in Supabase:', e);
-        }
+        await safeUpdateSupabaseProductStock(supabase, existingProduct);
       }
 
       broadcastEvent({
@@ -4173,11 +4221,12 @@ async function syncStockFromInventoryMovement(colName: string, item: any) {
         collection: 'products',
         action: 'UPDATE',
         id: prodId,
-        item: existingProduct,
+        item: normalizeFromSupabase('products', existingProduct),
         timestamp: Date.now()
       });
     }
   }
+  saveDiskDb();
 }
 
 // Intelligent Supabase upsert with adaptive schema healing, automatic casing translation & fast-timeout protection
@@ -4628,7 +4677,7 @@ app.get('/api/data/:collection', async (req, res) => {
     if (supabase) {
       try {
         const queryPromise = supabase.from(sqlTable).select('*');
-        const { data, error }: any = await withTimeout(queryPromise, 1200);
+        const { data, error }: any = await withTimeout(queryPromise, 3500);
         
         if (!error && Array.isArray(data)) {
           normalizedList = data.map(item => normalizeFromSupabase(colName, item));
@@ -4927,8 +4976,7 @@ app.put('/api/data/:collection/:id', async (req, res) => {
       normalized.loanStatus = itemToSave.loanStatus;
     }
 
-    // Adjust stock automatically for Purchases, Purchase Returns, and Sales Returns
-    await syncStockFromInventoryMovement(colName, itemToSave);
+    // Stock movements are already applied on creation (POST); do not double-adjust on document edits (PUT).
 
     // Broadcast change globally to all connected visitors and admins immediately
     broadcastEvent({
@@ -5174,9 +5222,7 @@ app.post(['/api/inventory/adjust', '/api/stock-adjust'], async (req, res) => {
         memoryStore['products'][productId] = productData;
 
         if (supabase) {
-          try {
-            await supabase.from('products').update({ stock: newStock, updated_at: now }).eq('id', productId);
-          } catch (_) {}
+          await safeUpdateSupabaseProductStock(supabase, productData);
         }
 
         broadcastEvent({
@@ -7317,9 +7363,7 @@ async function autoCompleteOrbiPayment(
           memoryStore['products'][prodId] = prod;
 
           if (supabase) {
-            try {
-              await supabase.from('products').update({ stock: newStock, updated_at: now }).eq('id', prodId);
-            } catch (_) {}
+            await safeUpdateSupabaseProductStock(supabase, prod);
           }
 
           broadcastEvent({

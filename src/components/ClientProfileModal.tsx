@@ -957,6 +957,8 @@ export const ClientProfileModal: React.FC<ClientProfileModalProps> = ({
           storeSettings={storeSettings}
           defaultDocType={activeInvoiceOrder.paymentStatus === 'Paid' ? 'tax' : 'proforma'}
           isClientView={true}
+          isRegisteredCustomer={Boolean(user || profile)}
+          orders={orders}
         />
       )}
 

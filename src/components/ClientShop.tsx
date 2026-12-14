@@ -3905,6 +3905,8 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
           storeSettings={storeSettings}
           defaultDocType={printingInvoiceOrder.paymentStatus === 'Paid' ? 'tax' : 'proforma'}
           isClientView={true}
+          isRegisteredCustomer={Boolean(user || profile)}
+          orders={orders}
         />
 </React.Suspense>
       )}

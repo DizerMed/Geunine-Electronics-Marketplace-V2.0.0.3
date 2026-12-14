@@ -284,3 +284,175 @@ export function computeLoanMeta(tx: Partial<POSTransaction> & Record<string, any
     computedStatus,
   };
 }
+
+export interface CustomerDebitSummary {
+  isRegistered: boolean;
+  matchedProfile: any | null;
+  totalOutstandingDebit: number;
+  otherOutstandingDebit: number;
+  unpaidCount: number;
+  overdueCount: number;
+}
+
+/**
+ * Computes whether a customer is registered (in profiles) and sums their total outstanding debits
+ * across both POS transactions and online orders without double-counting linked records.
+ */
+export function computeCustomerOutstandingDebit(params: {
+  customerId?: string;
+  name?: string;
+  phone?: string;
+  email?: string;
+  profiles?: any[];
+  orders?: any[];
+  posTransactions?: any[];
+  excludeRecordId?: string;
+  forceRegistered?: boolean;
+}): CustomerDebitSummary {
+  const {
+    customerId = '',
+    name = '',
+    phone = '',
+    email = '',
+    profiles = [],
+    orders = [],
+    posTransactions = [],
+    excludeRecordId = '',
+    forceRegistered = false,
+  } = params || {};
+
+  const getDigits = (val: unknown): string => String(val || '').replace(/[^0-9]/g, '');
+  const isPhoneMatch = (p1: unknown, p2: unknown): boolean => {
+    const d1 = getDigits(p1);
+    const d2 = getDigits(p2);
+    if (!d1 || !d2 || d1.length < 6 || d2.length < 6) return false;
+    if (d1 === d2) return true;
+    const s1 = d1.slice(-8);
+    const s2 = d2.slice(-8);
+    return s1.length === 8 && s1 === s2;
+  };
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanId = String(customerId || '').trim();
+  const cleanName = String(name || '').trim().toLowerCase();
+  const ignoredNames = new Set(['walk-in customer', 'walk-in', 'counter customer', 'valued customer', 'customer', '']);
+
+  const isNameExactMatch = (n1: unknown): boolean => {
+    if (!cleanName || cleanName.length < 3 || ignoredNames.has(cleanName)) return false;
+    const s1 = String(n1 || '').trim().toLowerCase();
+    if (!s1 || ignoredNames.has(s1)) return false;
+    return s1 === cleanName;
+  };
+
+  const hasCustomerIdentity = Boolean(
+    cleanId ||
+    cleanEmail ||
+    getDigits(phone).length >= 6 ||
+    (cleanName.length >= 3 && !ignoredNames.has(cleanName))
+  );
+
+  if (!hasCustomerIdentity) {
+    return {
+      isRegistered: false,
+      matchedProfile: null,
+      totalOutstandingDebit: 0,
+      otherOutstandingDebit: 0,
+      unpaidCount: 0,
+      overdueCount: 0,
+    };
+  }
+
+  const matchedProfile =
+    (profiles || []).find((p) => {
+      if (!p) return false;
+      const pId = String(p.id || '').trim();
+      const pEmail = String(p.email || '').trim().toLowerCase();
+      const pPhone = p.phone || p.phone_number || '';
+      const pName = p.fullName || p.full_name || p.displayName || p.name || '';
+      return Boolean(
+        (cleanId && pId && pId === cleanId) ||
+        (cleanEmail && pEmail && pEmail === cleanEmail) ||
+        (phone && isPhoneMatch(pPhone, phone)) ||
+        isNameExactMatch(pName)
+      );
+    }) || null;
+
+  const isRegistered = Boolean(matchedProfile || forceRegistered);
+
+  // Build expanded customer matchers using matchedProfile details too if available
+  const matchIds = new Set<string>([cleanId, String(matchedProfile?.id || '').trim()].filter(Boolean));
+  const matchEmails = new Set<string>([cleanEmail, String(matchedProfile?.email || '').trim().toLowerCase()].filter(Boolean));
+  const matchPhones = [phone, matchedProfile?.phone, matchedProfile?.phone_number].filter((v) => getDigits(v).length >= 6);
+  const matchNames = new Set<string>(
+    [cleanName, String(matchedProfile?.fullName || matchedProfile?.full_name || matchedProfile?.displayName || '').trim().toLowerCase()]
+      .filter((n) => n.length >= 3 && !ignoredNames.has(n))
+  );
+
+  const recordMatchesCustomer = (rec: any): boolean => {
+    if (!rec) return false;
+    const rId = String(rec.customerId || rec.customer_id || rec.userId || rec.user_id || '').trim();
+    const rEmail = String(rec.customerEmail || rec.customer_email || '').trim().toLowerCase();
+    const rPhone = rec.customerPhone || rec.customer_phone || rec.phone || '';
+    const rName = getLoanCustomerName(rec).trim().toLowerCase();
+
+    if (rId && matchIds.has(rId)) return true;
+    if (rEmail && matchEmails.has(rEmail)) return true;
+    if (rPhone && matchPhones.some((mp) => isPhoneMatch(rPhone, mp))) return true;
+    if (rName && !ignoredNames.has(rName) && matchNames.has(rName)) return true;
+    return false;
+  };
+
+  let totalOutstandingDebit = 0;
+  let otherOutstandingDebit = 0;
+  let unpaidCount = 0;
+  let overdueCount = 0;
+  const linkedOrderIdsFromPos = new Set<string>();
+
+  (posTransactions || []).forEach((tx) => {
+    if (!tx) return;
+    const status = String(tx.status || '').toLowerCase();
+    if (status === 'cancelled' || status === 'refunded') return;
+    if (!recordMatchesCustomer(tx)) return;
+    if (!isLoanTransaction(tx)) return;
+
+    const meta = computeLoanMeta(tx);
+    if (meta.remainingBalance > 0) {
+      totalOutstandingDebit += meta.remainingBalance;
+      if (!excludeRecordId || (tx.id !== excludeRecordId && tx.orderReference !== excludeRecordId && tx.order_reference !== excludeRecordId)) {
+        otherOutstandingDebit += meta.remainingBalance;
+      }
+      unpaidCount += 1;
+      if (meta.isOverdue) overdueCount += 1;
+      const ref = String(tx.orderReference || tx.order_reference || '').trim();
+      if (ref) linkedOrderIdsFromPos.add(ref);
+    }
+  });
+
+  (orders || []).forEach((ord) => {
+    if (!ord) return;
+    const status = String(ord.status || '').toLowerCase();
+    if (status === 'cancelled' || status === 'refunded') return;
+    if (linkedOrderIdsFromPos.has(String(ord.id || '').trim())) return;
+    if (!recordMatchesCustomer(ord)) return;
+    if (!isLoanTransaction(ord)) return;
+
+    const meta = computeLoanMeta(ord);
+    if (meta.remainingBalance > 0) {
+      totalOutstandingDebit += meta.remainingBalance;
+      if (!excludeRecordId || ord.id !== excludeRecordId) {
+        otherOutstandingDebit += meta.remainingBalance;
+      }
+      unpaidCount += 1;
+      if (meta.isOverdue) overdueCount += 1;
+    }
+  });
+
+  return {
+    isRegistered,
+    matchedProfile,
+    totalOutstandingDebit,
+    otherOutstandingDebit,
+    unpaidCount,
+    overdueCount,
+  };
+}
+

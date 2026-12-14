@@ -92,8 +92,8 @@ export async function handleOnlineReconnect() {
   }
 }
 
-export async function queueStockDelta(adjustments: { productId: string; delta: number; reason?: string; txId?: string }[]) {
-  if (!adjustments || adjustments.length === 0) return;
+export async function queueStockDelta(adjustments: { productId: string; delta: number; reason?: string; txId?: string }[]): Promise<{ success: boolean; results?: any[] }> {
+  if (!adjustments || adjustments.length === 0) return { success: true, results: [] };
   try {
     const response = await fetch('/api/stock-adjust', {
       method: 'POST',
@@ -101,10 +101,20 @@ export async function queueStockDelta(adjustments: { productId: string; delta: n
       body: JSON.stringify({ adjustments })
     });
     if (response.ok) {
-      window.dispatchEvent(new Event('force-store-refresh'));
+      const json = await response.json().catch(() => ({}));
+      const results = Array.isArray(json?.results) ? json.results : [];
+      if (typeof window !== 'undefined') {
+        if (results.length > 0) {
+          window.dispatchEvent(new CustomEvent('local-products-stock-updated', { detail: { results } }));
+        }
+        window.dispatchEvent(new Event('force-store-refresh'));
+      }
+      return { success: true, results };
     }
+    return { success: false };
   } catch (err) {
     console.error('Direct online stock adjustment failed:', err);
+    return { success: false };
   }
 }
 
@@ -417,10 +427,19 @@ function normalizeClientItem<T>(tableName: string, item: any): T {
     }
   }
 
+  if (isMatchingCollection(tableName, 'profiles')) {
+    if (clone.full_name !== undefined && clone.full_name !== null && !clone.fullName) clone.fullName = String(clone.full_name);
+    if (clone.fullname !== undefined && clone.fullname !== null && !clone.fullName) clone.fullName = String(clone.fullname);
+    if (clone.display_name !== undefined && clone.display_name !== null && !clone.fullName) clone.fullName = String(clone.display_name);
+    if (clone.displayName !== undefined && clone.displayName !== null && !clone.fullName) clone.fullName = String(clone.displayName);
+    if (clone.name !== undefined && clone.name !== null && !clone.fullName) clone.fullName = String(clone.name);
+    if (clone.phone_number !== undefined && clone.phone_number !== null && !clone.phone) clone.phone = String(clone.phone_number);
+  }
+
   return clone as T;
 }
 
-async function fetchWithTimeout(resource: string, options: any = {}, timeout: number = 3500) {
+async function fetchWithTimeout(resource: string, options: any = {}, timeout: number = 5000) {
   const controller = new AbortController();
   const id = setTimeout(() => {
     try {
@@ -521,7 +540,7 @@ export function useSupabaseCollection<T extends { id: string }>(
 
       // 1. Fetch live data from Express backend API
       try {
-        const response = await fetchWithTimeout(`/api/data/${tableName}`, {}, 3000);
+        const response = await fetchWithTimeout(`/api/data/${tableName}`, {}, 5000);
 
         if (response.status === 429) {
           isRateLimited = true;
@@ -611,12 +630,35 @@ export function useSupabaseCollection<T extends { id: string }>(
     const handleOnline = () => fetchData();
     const handleSyncComplete = () => fetchData();
     const handleFocus = () => { if (navigator.onLine) fetchData(); };
+    const handleImmediateStockUpdate = (e: Event) => {
+      if (!isMatchingCollection(tableName, 'products')) return;
+      const results = (e as CustomEvent)?.detail?.results;
+      if (!Array.isArray(results) || results.length === 0) return;
+      const stockMap = new Map<string, number>();
+      results.forEach((r: any) => {
+        if (r && r.productId && typeof r.newStock === 'number' && !r.error) {
+          stockMap.set(String(r.productId), Math.max(0, Number(r.newStock)));
+        }
+      });
+      if (stockMap.size === 0) return;
+      setData((prev) => {
+        const updated = prev.map((p: any) => {
+          if (!p || !stockMap.has(p.id)) return p;
+          return { ...p, stock: stockMap.get(p.id) };
+        });
+        if (typeof window !== 'undefined') {
+          try { localStorage.setItem('ge_cache_products', JSON.stringify(updated)); } catch (_) {}
+        }
+        return updated;
+      });
+    };
 
     window.addEventListener('cloud-live-event', handleLiveEvent);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline-sync-completed', handleSyncComplete);
     window.addEventListener('force-store-refresh', handleSyncComplete);
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('local-products-stock-updated', handleImmediateStockUpdate);
 
     const interval = setInterval(() => {
       if (navigator.onLine && typeof document !== 'undefined' && document.visibilityState === 'visible') {
@@ -630,6 +672,7 @@ export function useSupabaseCollection<T extends { id: string }>(
       window.removeEventListener('offline-sync-completed', handleSyncComplete);
       window.removeEventListener('force-store-refresh', handleSyncComplete);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('local-products-stock-updated', handleImmediateStockUpdate);
       clearInterval(interval);
     };
   }, [fetchData, tableName]);

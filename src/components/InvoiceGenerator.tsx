@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Order, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
+import { Order, POSTransaction, UserProfile, formatTZS, formatToGMT3, BRAND_LOGO_URL, StoreSettings, ORBI_PAY_ENABLED, isOrbiPayMethod } from '../types';
 import {
   Printer, Download, X, CheckCircle2, ShieldCheck, Smartphone,
   Building2, QrCode, Share2, FileText, CreditCard,
@@ -14,6 +14,7 @@ import { buildInvoiceVerificationUrl } from '../services/receiptQrService';
 import { customAlert } from '../utils/dialog';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
 import { sortItemsByPriceDesc } from '../utils/sortItems';
+import { computeCustomerOutstandingDebit } from '../utils/loanUtils';
 
 export interface InvoiceGeneratorProps {
   order: Order;
@@ -28,6 +29,12 @@ export interface InvoiceGeneratorProps {
   isClientView?: boolean;
   hideTypeSwitcher?: boolean;
   onUpdateOrder?: (order: Order) => void;
+  profiles?: UserProfile[];
+  orders?: Order[];
+  posTransactions?: POSTransaction[];
+  isRegisteredCustomer?: boolean;
+  customerOutstandingDebit?: number;
+  customerOutstandingLoansCount?: number;
 }
 
 interface IndexedOrderItem {
@@ -70,6 +77,12 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   isClientView = false,
   hideTypeSwitcher = false,
   onUpdateOrder,
+  profiles,
+  orders,
+  posTransactions,
+  isRegisteredCustomer,
+  customerOutstandingDebit,
+  customerOutstandingLoansCount,
 }) => {
   const initialDocType = isClientView
     ? (order.paymentStatus === 'Paid' || order.status === 'Completed' ? (defaultDocType || 'tax') : 'proforma')
@@ -102,6 +115,59 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
   const orderItems = useMemo(() => sortItemsByPriceDesc(order.items || []), [order.items]);
 
+  const customerDebitSummary = useMemo(() => {
+    const summary = computeCustomerOutstandingDebit({
+      customerId: order.customerId || order.customer_id || order.userId || order.user_id || '',
+      name: order.customerName || order.customer_name || '',
+      phone: order.customerPhone || order.customer_phone || order.phone || '',
+      email: order.customerEmail || order.customer_email || '',
+      profiles: profiles || [],
+      orders: orders || [],
+      posTransactions: posTransactions || [],
+      excludeRecordId: order.id,
+      forceRegistered: Boolean(isRegisteredCustomer),
+    });
+    const resolvedIsRegistered = Boolean(isRegisteredCustomer || summary.isRegistered);
+    const resolvedOutstandingDebit =
+      customerOutstandingDebit !== undefined
+        ? Math.max(0, Number(customerOutstandingDebit) || 0)
+        : summary.totalOutstandingDebit;
+    const resolvedLoansCount =
+      customerOutstandingLoansCount !== undefined
+        ? Number(customerOutstandingLoansCount) || 0
+        : summary.unpaidCount;
+    return {
+      ...summary,
+      isRegistered: resolvedIsRegistered,
+      totalOutstandingDebit: resolvedOutstandingDebit,
+      unpaidCount: resolvedLoansCount,
+    };
+  }, [
+    order.customerId,
+    order.customer_id,
+    order.userId,
+    order.user_id,
+    order.customerName,
+    order.customer_name,
+    order.customerPhone,
+    order.customer_phone,
+    order.phone,
+    order.customerEmail,
+    order.customer_email,
+    order.id,
+    profiles,
+    orders,
+    posTransactions,
+    isRegisteredCustomer,
+    customerOutstandingDebit,
+    customerOutstandingLoansCount,
+  ]);
+
+  const showRegisteredCustomerDebit =
+    docType !== 'delivery' &&
+    customerDebitSummary.isRegistered &&
+    customerDebitSummary.totalOutstandingDebit > 0;
+
   const measureRef = useRef<HTMLDivElement>(null);
   const previewScrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -112,7 +178,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       pageNumber: 1,
       isFirstPage: true,
       items: orderItems.map((item, idx) => ({ item, originalIndex: idx })),
-      includeLoan: docType !== 'delivery' && Boolean(order.isLoan),
+      includeLoan: docType !== 'delivery' && (Boolean(order.isLoan) || showRegisteredCustomerDebit),
       includeTotals: true,
       includePaymentOrSig: true,
       includeFooterSeal: true,
@@ -139,6 +205,21 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   });
 
   const [isEditingDate, setIsEditingDate] = useState(false);
+
+  useEffect(() => {
+    if (order.createdAt) {
+      try {
+        const d = new Date(order.createdAt);
+        if (!isNaN(d.getTime())) {
+          setInvoiceDate(d.toISOString().slice(0, 10));
+        }
+      } catch {}
+    } else {
+      setInvoiceDate(new Date().toISOString().slice(0, 10));
+    }
+    setInvoiceValidUntil((order as any).validUntil || (order as any).quotationExpiryDate || '');
+    setIsEditingDate(false);
+  }, [order.id, order.createdAt, (order as any).validUntil, (order as any).quotationExpiryDate]);
 
   const handleDateChange = (newDateStr: string) => {
     setInvoiceDate(newDateStr);
@@ -369,29 +450,91 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     { id: '7', type: 'Orbi Pay' as const, provider: 'Orbi Pay', accountName: 'Genuine Electronics Ltd', accountNumber: 'ORBI-9901', instructions: 'Pay via Orbi Pay wallet.', isActive: ORBI_PAY_ENABLED }
   ];
 
-  const availableMethods = (storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0)
-    ? storeSettings.paymentMethods
-    : defaultPaymentMethods;
+  const availableMethods = useMemo(
+    () =>
+      storeSettings?.paymentMethods && storeSettings.paymentMethods.length > 0
+        ? storeSettings.paymentMethods
+        : defaultPaymentMethods,
+    [storeSettings?.paymentMethods]
+  );
 
-  const allActivePaymentMethods = useMemo(
-    () => availableMethods.filter((m) => m && m.isActive !== false && (ORBI_PAY_ENABLED || !isOrbiPayMethod(m))),
+  const findMatchingPaymentAccount = useCallback(
+    (methodName: string) => {
+      const pMethod = String(methodName || '').toLowerCase().trim();
+      if (!pMethod) return undefined;
+      return availableMethods.find((m) => {
+        if (!ORBI_PAY_ENABLED && isOrbiPayMethod(m)) return false;
+        const mType = (m.type || '').toLowerCase();
+        const mProvider = (m.provider || '').toLowerCase();
+        const mId = (m.id || '').toLowerCase();
+        return (
+          mId === pMethod ||
+          mType === pMethod ||
+          (mProvider && mProvider.includes(pMethod)) ||
+          (mType && pMethod.includes(mType)) ||
+          (mProvider && pMethod.includes(mProvider))
+        );
+      });
+    },
     [availableMethods]
   );
 
-  const selectedMethod = availableMethods.find((m) => {
-    if (!ORBI_PAY_ENABLED && isOrbiPayMethod(m)) return false;
-    const pMethod = (order.paymentMethod || '').toLowerCase();
-    const mType = (m.type || '').toLowerCase();
-    const mProvider = (m.provider || '').toLowerCase();
-    const mId = (m.id || '').toLowerCase();
-    return (
-      mId === pMethod ||
-      mType === pMethod ||
-      mProvider.includes(pMethod) ||
-      pMethod.includes(mType) ||
-      pMethod.includes(mProvider)
-    );
-  });
+  const selectedMethod = useMemo(
+    () => findMatchingPaymentAccount(order.paymentMethod || ''),
+    [findMatchingPaymentAccount, order.paymentMethod]
+  );
+
+  const selectedSalePaymentAccounts = useMemo(() => {
+    const rawSplits = Array.isArray((order as any).splitPayments)
+      ? (order as any).splitPayments.filter((sp: any) => Number(sp?.amount || 0) > 0)
+      : [];
+
+    if (rawSplits.length > 0) {
+      return rawSplits.map((sp: any, idx: number) => {
+        const matched = findMatchingPaymentAccount(sp.method || '');
+        const hasAcc = Boolean(matched?.accountNumber && matched.accountNumber !== 'N/A');
+        return {
+          key: `${matched?.id || 'split'}-${idx}`,
+          provider: matched?.provider || sp.method || 'Payment Account',
+          type: matched?.type || 'Split Payment',
+          accountName: matched?.accountName || '',
+          accountNumber: hasAcc ? matched!.accountNumber : '',
+          instructions: matched?.instructions || '',
+          reference: sp.reference || '',
+          amount: Number(sp.amount || 0),
+        };
+      });
+    }
+
+    if (selectedMethod) {
+      const hasAcc = Boolean(selectedMethod.accountNumber && selectedMethod.accountNumber !== 'N/A');
+      return [
+        {
+          key: selectedMethod.id || 'selected-method',
+          provider: selectedMethod.provider,
+          type: selectedMethod.type,
+          accountName: selectedMethod.accountName || '',
+          accountNumber: hasAcc ? selectedMethod.accountNumber : '',
+          instructions: selectedMethod.instructions || '',
+          reference: (order as any).orderReference || '',
+          amount: 0,
+        },
+      ];
+    }
+
+    return [
+      {
+        key: 'direct-selected',
+        provider: order.paymentMethod || 'Selected Payment Method',
+        type: 'Direct Payment',
+        accountName: '',
+        accountNumber: '',
+        instructions: '',
+        reference: (order as any).orderReference || '',
+        amount: 0,
+      },
+    ];
+  }, [order, selectedMethod, findMatchingPaymentAccount]);
 
   // Safe item field accessors supporting both populated product objects & relational item rows
   const getItemName = (item: any) => item?.product?.name || item?.name || 'Product Item';
@@ -412,7 +555,10 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     const headerP1H = getHeight('[data-measure="header-p1"]');
     const headerContH = getHeight('[data-measure="header-cont"]');
     const theadH = getHeight('[data-measure="thead"]');
-    const loanH = docType !== 'delivery' && order.isLoan ? getHeight('[data-measure="loan"]') : 0;
+    const loanH =
+      docType !== 'delivery' && (order.isLoan || showRegisteredCustomerDebit)
+        ? getHeight('[data-measure="loan"]')
+        : 0;
     const totalsH = getHeight('[data-measure="totals"]');
     const paymentOrSigH = getHeight('[data-measure="payment-or-sig"]');
     const footerSealH = getHeight('[data-measure="footer-seal"]');
@@ -584,7 +730,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       }
       return plans;
     });
-  }, [docType, order.isLoan, orderItems]);
+  }, [docType, order.isLoan, orderItems, showRegisteredCustomerDebit, customerDebitSummary.totalOutstandingDebit]);
 
   useLayoutEffect(() => {
     computePagination();
@@ -610,6 +756,8 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     invoiceValidUntil,
     selectedMethod?.id,
     activeVatPercentage,
+    showRegisteredCustomerDebit,
+    customerDebitSummary.totalOutstandingDebit,
   ]);
 
   /**
@@ -1080,11 +1228,15 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         }
         if (discountAmount > 0) msg += `Discount: -${formatTZS(discountAmount)}\n`;
         msg += `💰 *TOTAL: ${formatTZS(grandTotal)}*\n`;
-        if (allActivePaymentMethods.length > 0) {
-          msg += `--------------------------------\n*PAYMENT OPTIONS:*\n`;
-          allActivePaymentMethods.forEach((m) => {
-            const acc = m.accountNumber && m.accountNumber !== 'N/A' ? ` (${m.accountNumber})` : '';
-            msg += `• ${m.provider}${acc}\n`;
+        if (showRegisteredCustomerDebit) {
+          msg += `📌 *Account Outstanding Debit: ${formatTZS(customerDebitSummary.totalOutstandingDebit)}*\n`;
+        }
+        if (selectedSalePaymentAccounts.length > 0) {
+          msg += `--------------------------------\n*PAYMENT ACCOUNT:*\n`;
+          selectedSalePaymentAccounts.forEach((acc) => {
+            const accNo = acc.accountNumber ? ` (${acc.accountNumber})` : '';
+            const amtPart = acc.amount > 0 ? ` — ${formatTZS(acc.amount)}` : '';
+            msg += `• ${acc.provider}${accNo}${amtPart}\n`;
           });
         }
       }
@@ -1197,6 +1349,11 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       if (order.loanDueDate) msg += `Repayment Due: ${order.loanDueDate}\n`;
     }
 
+    if (showRegisteredCustomerDebit) {
+      msg += `----------------------------------------\n`;
+      msg += `📌 *REGISTERED ACCOUNT OUTSTANDING DEBIT:* ${formatTZS(customerDebitSummary.totalOutstandingDebit)}\n`;
+    }
+
     if (selectedMethod) {
       msg += `----------------------------------------\n*${docType === 'proforma' ? 'QUOTATION REMITTANCE CHANNEL' : 'OFFICIAL SETTLEMENT ACCOUNT'}:*\n`;
       msg += `Payment Type: ${selectedMethod.provider} (${selectedMethod.type})\n`;
@@ -1205,8 +1362,8 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       if (selectedMethod.instructions) msg += `Instructions: ${selectedMethod.instructions}\n`;
     }
 
-    if (docType === 'proforma') {
-      msg += `\n*Notice:* This Proforma Quotation is valid for 14 calendar days from the date of issue.\n`;
+    if (docType === 'proforma' && quotationValidUntil) {
+      msg += `\n*Notice:* This Proforma Quotation is valid until ${quotationValidUntil}.\n`;
     }
 
     if (showStamp) {
@@ -1648,10 +1805,10 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                   </span>
                 </div>
               )}
-              {docType === 'proforma' && (
+              {docType === 'proforma' && quotationValidUntil && (
                 <div className="flex justify-between items-center gap-2">
                   <span className="text-slate-600 font-medium">Quotation Validity:</span>
-                  <span className="font-bold text-blue-900">14 Calendar Days</span>
+                  <span className="font-bold text-blue-900">Valid Until {quotationValidUntil}</span>
                 </div>
               )}
               {order.courierName && (
@@ -1821,7 +1978,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   );
 
   const renderLoanSection = () => {
-    if (docType === 'delivery' || !order.isLoan) return null;
+    if (docType === 'delivery' || (!order.isLoan && !showRegisteredCustomerDebit)) return null;
 
     const total = Number(order.totalAmount ?? 0);
     const repayments = order.loanRepayments || [];
@@ -1847,42 +2004,79 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     }
 
     return (
-      <div className="p-3.5 bg-amber-50/90 rounded-2xl border border-amber-200 text-[11px] keep-together space-y-2.5">
-        <div className="flex items-center justify-between font-extrabold text-amber-950">
-          <span>{docType === 'proforma' ? 'PROPOSED CREDIT & INSTALLMENT STRUCTURE' : 'CREDIT & INSTALLMENT LOAN AGREEMENT'}</span>
-          <span className={`text-[10px] uppercase px-2 py-0.5 rounded border font-black ${badgeClass}`}>
-            {statusLabel}
-          </span>
-        </div>
-        <div className="grid grid-cols-4 gap-2.5 text-slate-800 pt-1 border-t border-amber-200/60">
-          <div>
-            <span className="text-slate-500 text-[10px] block font-medium">Down Payment:</span>
-            <strong className="text-slate-900 font-bold">{formatTZS(initialDeposit)}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500 text-[10px] block font-medium">Total Paid:</span>
-            <strong className="text-emerald-800 font-black">{formatTZS(totalPaid)}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500 text-[10px] block font-medium">Remaining Balance:</span>
-            <strong className="text-rose-900 font-black">{formatTZS(remainingBalance)}</strong>
-          </div>
-          <div>
-            <span className="text-slate-500 text-[10px] block font-medium">Repayment Due:</span>
-            <strong className="text-slate-900 font-bold">{dueDate || 'In 30 Days'}</strong>
-          </div>
-        </div>
+      <div className="space-y-2.5 keep-together">
+        {order.isLoan && (
+          <div className="p-3.5 bg-amber-50/90 rounded-2xl border border-amber-200 text-[11px] space-y-2.5">
+            <div className="flex items-center justify-between font-extrabold text-amber-950">
+              <span>{docType === 'proforma' ? 'PROPOSED CREDIT & INSTALLMENT STRUCTURE' : 'CREDIT & INSTALLMENT LOAN AGREEMENT'}</span>
+              <span className={`text-[10px] uppercase px-2 py-0.5 rounded border font-black ${badgeClass}`}>
+                {statusLabel}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-2.5 text-slate-800 pt-1 border-t border-amber-200/60">
+              <div>
+                <span className="text-slate-500 text-[10px] block font-medium">Down Payment:</span>
+                <strong className="text-slate-900 font-bold">{formatTZS(initialDeposit)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 text-[10px] block font-medium">Total Paid:</span>
+                <strong className="text-emerald-800 font-black">{formatTZS(totalPaid)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 text-[10px] block font-medium">Remaining Balance:</span>
+                <strong className="text-rose-900 font-black">{formatTZS(remainingBalance)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 text-[10px] block font-medium">Repayment Due:</span>
+                <strong className="text-slate-900 font-bold">{dueDate || 'In 30 Days'}</strong>
+              </div>
+            </div>
 
-        {repayments.length > 0 && (
-          <div className="pt-2 border-t border-amber-200/60 text-[10px] space-y-1">
-            <span className="font-bold text-amber-950 uppercase">Installment Payments History ({repayments.length}):</span>
-            <div className="space-y-0.5 pl-1">
-              {repayments.map((rep, idx) => (
-                <div key={idx} className="flex justify-between items-center text-slate-700 font-medium">
-                  <span>• {rep.date ? formatToGMT3(rep.date).split(',')[0] : 'Payment'} ({rep.paymentMethod || 'Cash'})</span>
-                  <span className="font-bold text-emerald-700">+{formatTZS(rep.amount)}</span>
+            {repayments.length > 0 && (
+              <div className="pt-2 border-t border-amber-200/60 text-[10px] space-y-1">
+                <span className="font-bold text-amber-950 uppercase">Installment Payments History ({repayments.length}):</span>
+                <div className="space-y-0.5 pl-1">
+                  {repayments.map((rep, idx) => (
+                    <div key={idx} className="flex justify-between items-center text-slate-700 font-medium">
+                      <span>• {rep.date ? formatToGMT3(rep.date).split(',')[0] : 'Payment'} ({rep.paymentMethod || 'Cash'})</span>
+                      <span className="font-bold text-emerald-700">+{formatTZS(rep.amount)}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {showRegisteredCustomerDebit && (
+          <div className="p-3 bg-rose-50/90 rounded-2xl border border-rose-200 text-[11px] flex items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 font-extrabold text-rose-950 uppercase tracking-wide text-[10px]">
+                <span>Registered Customer Account Debit</span>
+                {customerDebitSummary.unpaidCount > 0 && (
+                  <span className="bg-rose-100 text-rose-800 border border-rose-300 px-1.5 py-0.2 rounded font-black text-[9px]">
+                    {customerDebitSummary.unpaidCount} Open Balance{customerDebitSummary.unpaidCount > 1 ? 's' : ''}
+                  </span>
+                )}
+                {customerDebitSummary.overdueCount > 0 && (
+                  <span className="bg-rose-600 text-white px-1.5 py-0.2 rounded font-black text-[9px]">
+                    {customerDebitSummary.overdueCount} Overdue
+                  </span>
+                )}
+              </div>
+              {order.isLoan &&
+                customerDebitSummary.otherOutstandingDebit > 0 &&
+                customerDebitSummary.otherOutstandingDebit < customerDebitSummary.totalOutstandingDebit && (
+                  <p className="text-[10px] text-rose-800 font-medium">
+                    Includes {formatTZS(customerDebitSummary.otherOutstandingDebit)} prior unpaid account debit plus current invoice balance.
+                  </p>
+                )}
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-[9.5px] font-bold uppercase text-rose-700 block">Total Account Debit</span>
+              <span className="text-sm font-black text-rose-900 tabular-nums">
+                {formatTZS(customerDebitSummary.totalOutstandingDebit)}
+              </span>
             </div>
           </div>
         )}
@@ -1939,7 +2133,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
           </p>
           <p className="text-[10px] text-slate-600 leading-relaxed">
             {docType === 'proforma'
-              ? 'This quotation is valid for 14 calendar days from the date of issue. Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.'
+              ? quotationValidUntil
+                ? `This quotation is valid until ${quotationValidUntil}. Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.`
+                : 'Prices are subject to product availability. Final fiscal tax invoice is issued upon payment confirmation.'
               : 'All Genuine Electronics products include an official 1-Year manufacturer warranty and local Dar es Salaam service support. Please retain this physical tax invoice for servicing, warranty verifications, and insurance claims.'}
           </p>
         </div>
@@ -2672,74 +2868,80 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 </div>
               </div>
             )}
+            {showRegisteredCustomerDebit && (
+              <div className="p-2 bg-rose-50/90 rounded-xl border border-rose-200 text-[9.5px] space-y-0.5">
+                <div className="flex justify-between items-center font-extrabold text-rose-950">
+                  <span>REGISTERED ACCOUNT DEBIT</span>
+                  {customerDebitSummary.unpaidCount > 0 && (
+                    <span className="text-[8px] font-black bg-rose-100 text-rose-800 border border-rose-300 px-1 rounded">
+                      {customerDebitSummary.unpaidCount} Open
+                    </span>
+                  )}
+                </div>
+                <div className="flex justify-between font-black text-rose-900">
+                  <span>Total Balance Due:</span>
+                  <span className="tabular-nums">{formatTZS(customerDebitSummary.totalOutstandingDebit)}</span>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* All Payment Options Table (or Dispatch Sign-off for Delivery Note) */}
+        {/* Selected Payment Account Only (or Dispatch Sign-off for Delivery Note) */}
         {docType !== 'delivery' ? (
           <div className="border border-slate-300 rounded-xl p-2 bg-slate-50 space-y-1.5 text-[9.5px]">
             <div className="flex items-center justify-between gap-1.5 px-0.5">
               <span className="font-extrabold text-slate-900 uppercase tracking-wider text-[8.5px] flex items-center gap-1">
                 <CheckCircle2 className="w-3 h-3 text-blue-700 shrink-0" />
-                ALL PAYMENT OPTIONS
+                PAYMENT ACCOUNT
               </span>
-              <span className="text-[8px] font-black bg-blue-100 text-blue-900 border border-blue-300 px-1.5 py-0.5 rounded uppercase truncate max-w-[130px]">
+              <span className="text-[8px] font-black bg-blue-100 text-blue-900 border border-blue-300 px-1.5 py-0.5 rounded uppercase truncate max-w-[140px]">
                 {order.paymentMethod || 'Checkout'}
               </span>
             </div>
 
-            <div className="bg-white border border-slate-300 rounded-lg overflow-hidden">
-              <table className="w-full text-left border-collapse text-[8.5px]">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-900 border-b border-slate-300 font-black uppercase text-[8px]">
-                    <th className="px-2 py-1">Channel / Provider</th>
-                    <th className="px-2 py-1 text-right">Account / Till</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {allActivePaymentMethods.map((method, mIdx) => {
-                    const hasAcc = Boolean(method.accountNumber && method.accountNumber !== 'N/A');
-                    const isSelected = selectedMethod?.id === method.id || selectedMethod?.provider === method.provider;
-                    return (
-                      <tr
-                        key={method.id || mIdx}
-                        className={isSelected ? 'bg-blue-50/70' : mIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}
-                      >
-                        <td className="px-2 py-1.5 align-top">
-                          <div className="font-extrabold text-slate-900 flex items-center gap-1">
-                            {method.type === 'Mobile Money' ? (
-                              <Smartphone className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                            ) : method.type === 'Orbi Pay' ? (
-                              <QrCode className="w-2.5 h-2.5 text-purple-600 shrink-0" />
-                            ) : (
-                              <Building2 className="w-2.5 h-2.5 text-blue-700 shrink-0" />
-                            )}
-                            <span>{method.provider}</span>
-                            {isSelected && (
-                              <span className="text-[7.5px] font-black text-blue-800 bg-blue-100 border border-blue-300 px-1 rounded">
-                                ✓
-                              </span>
-                            )}
-                          </div>
-                          {hasAcc && method.accountName && (
-                            <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
-                              {method.accountName}
-                            </div>
-                          )}
-                          {!hasAcc && method.instructions && (
-                            <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
-                              {method.instructions}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-2 py-1.5 text-right align-top font-mono font-black text-slate-900 whitespace-nowrap">
-                          {hasAcc ? method.accountNumber : (method.type || 'Cash')}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="bg-white border border-slate-300 rounded-lg overflow-hidden divide-y divide-slate-200">
+              {selectedSalePaymentAccounts.map((acc) => (
+                <div key={acc.key} className="px-2 py-1.5 flex items-start justify-between gap-2 text-[8.5px]">
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-slate-900 flex items-center gap-1">
+                      {acc.type === 'Mobile Money' ? (
+                        <Smartphone className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+                      ) : acc.type === 'Orbi Pay' ? (
+                        <QrCode className="w-2.5 h-2.5 text-purple-600 shrink-0" />
+                      ) : (
+                        <Building2 className="w-2.5 h-2.5 text-blue-700 shrink-0" />
+                      )}
+                      <span className="truncate">{acc.provider}</span>
+                    </div>
+                    {acc.accountName && (
+                      <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
+                        {acc.accountName}
+                      </div>
+                    )}
+                    {!acc.accountNumber && acc.instructions && (
+                      <div className="text-[8px] text-slate-600 pl-3.5 leading-tight mt-0.5">
+                        {acc.instructions}
+                      </div>
+                    )}
+                    {acc.reference && (
+                      <div className="text-[7.5px] font-mono text-slate-500 pl-3.5 leading-tight mt-0.5">
+                        Ref: {acc.reference}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-right font-mono font-black text-slate-900 whitespace-nowrap shrink-0">
+                    {acc.accountNumber ? (
+                      <div>{acc.accountNumber}</div>
+                    ) : (
+                      <div>{acc.type}</div>
+                    )}
+                    {acc.amount > 0 && (
+                      <div className="text-[8px] text-emerald-800 mt-0.5">{formatTZS(acc.amount)}</div>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="text-[8.5px] text-slate-700 text-center pt-0.5">
@@ -2907,7 +3109,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             true
           )}
         </div>
-        {docType !== 'delivery' && order.isLoan && (
+        {docType !== 'delivery' && (order.isLoan || showRegisteredCustomerDebit) && (
           <div data-measure="loan" className="mt-3">{renderLoanSection()}</div>
         )}
         <div data-measure="totals" className="mt-3">{renderTotalsSection()}</div>
@@ -2975,7 +3177,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               </div>
               <p className="text-[10px] text-slate-400">
                 {invoiceFormat === 'simple'
-                  ? 'Simplified 80mm POS Printable • Essential Items, Customer & All Payment Options'
+                  ? 'Simplified 80mm POS Printable • Essential Items, Customer & Selected Payment Account'
                   : docType === 'tax'
                   ? (includeVat && activeVatPercentage > 0 && calculatedTax > 0 ? `Commercial Tax Invoice (${activeVatPercentage}% VAT Included)` : 'Commercial Sales Invoice')
                   : docType === 'proforma'
@@ -3237,7 +3439,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
         {invoiceFormat === 'simple' ? (
           <div className="flex flex-col items-center gap-3 w-full">
             <div className="text-[11px] font-bold text-emerald-300 bg-emerald-950/70 border border-emerald-700/60 px-3 py-1 rounded-full">
-              80mm POS Simplified Invoice • Company, Customer, Essential Items & All Payment Options
+              80mm POS Simplified Invoice • Company, Customer, Essential Items & Selected Payment Account
             </div>
             <div className="shadow-2xl overflow-hidden border border-slate-700/60 bg-white">
               {renderSimple80mmInvoice({

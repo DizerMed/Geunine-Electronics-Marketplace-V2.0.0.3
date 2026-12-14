@@ -74,6 +74,7 @@ import { POSZReportModal } from './POSZReportModal';
 import { InvoicePrintModal } from './InvoicePrintModal';
 import { formatTzPhone } from '../utils/phoneFormat';
 import { LoanTracker } from './LoanTracker';
+import { computeCustomerOutstandingDebit } from '../utils/loanUtils';
 import { queueStockDelta } from "../lib/useSupabase";
 import { POSSalesHistory } from './POSSalesHistory';
 import { fetchSupabaseStatus, useSupabaseSyncStatus, notifySyncStatus, getRateLimitStatus } from '../lib/useSupabase';
@@ -3297,6 +3298,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [posCustomerPhone, setPosCustomerPhone] = useState('');
   const [posCustomerEmail, setPosCustomerEmail] = useState('');
   const [posCustomerTin, setPosCustomerTin] = useState('');
+  const [posCustomerPickerOpen, setPosCustomerPickerOpen] = useState(false);
+  const [posCustomerPickerSearch, setPosCustomerPickerSearch] = useState('');
   const [posTenderedAmount, setPosTenderedAmount] = useState<number>(0);
   const [posLoanDownPayment, setPosLoanDownPayment] = useState<number>(0);
   const [posLoanDueDate, setPosLoanDueDate] = useState<string>('');
@@ -4395,39 +4398,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleAddToCartPOS = (product: Product): boolean => {
-    if (!product.isLocalOnly) {
+    const liveProduct = products.find((p) => p.id === product.id) || product;
+    if (!liveProduct.isLocalOnly) {
       triggerHaptic('warning');
       showAlert(
         'Online Product Only',
-        `"${product.name}" is an Online Product. POS Register sells Offline Stock directly — use "Transfer Online Order" when continuing a customer's online order.`,
+        `"${liveProduct.name}" is an Online Product. POS Register sells Offline Stock directly — use "Transfer Online Order" when continuing a customer's online order.`,
         'warning'
       );
       return false;
     }
 
-    const availableStock = Math.max(0, Number(product.stock || 0));
+    const availableStock = Math.max(0, Number(liveProduct.stock || 0));
 
     if (availableStock <= 0) {
-      handlePromptOutOfStock(product);
+      handlePromptOutOfStock(liveProduct);
       return false;
     }
 
-    const existing = posCart.find((item) => item.product.id === product.id);
+    const existing = posCart.find((item) => item.product.id === liveProduct.id);
     const currentQty = existing?.quantity ?? 0;
 
     if (currentQty >= availableStock) {
-      showAlert('Stock Limit Reached', `${product.name} has only ${availableStock} unit(s) available in inventory.`, 'warning');
+      showAlert('Stock Limit Reached', `${liveProduct.name} has only ${availableStock} unit(s) available in inventory.`, 'warning');
       return false;
     }
 
     if (existing) {
       setPosCart((prev) =>
         prev.map((item) =>
-          item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
+          item.product.id === liveProduct.id ? { ...item, product: liveProduct, quantity: item.quantity + 1 } : item
         )
       );
     } else {
-      setPosCart((prev) => [...prev, { product, quantity: 1 }]);
+      setPosCart((prev) => [...prev, { product: liveProduct, quantity: 1 }]);
     }
 
     return true;
@@ -4442,12 +4446,22 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       return;
     }
 
+    if (availableStock <= 0) {
+      handleRemoveItemPOS(productId);
+      if (product) {
+        handlePromptOutOfStock(product);
+      } else {
+        showAlert('Out of Stock', 'This item is currently out of stock (0 available).', 'warning');
+      }
+      return;
+    }
+
     if (qty > availableStock) {
       showAlert('Stock Limit', `Only ${availableStock} units available in inventory.`, 'warning');
       qty = availableStock;
     }
 
-    setPosCart(prev => prev.map(item => item.product.id === productId ? { ...item, quantity: qty } : item));
+    setPosCart(prev => prev.map(item => item.product.id === productId ? { ...item, product: product || item.product, quantity: qty } : item));
   };
 
   const handleRemoveItemPOS = (productId: string) => {
@@ -4600,16 +4614,28 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const handleLoadOrderIntoPosCart = (order: Order, options?: { silentAlert?: boolean }) => {
     const isPosQuotation = isPosPreSaleOrder(order);
+    const stockAdjustNotices: string[] = [];
 
     if (isPosQuotation) {
-      // Local POS Pre-Sale Quotation: restore local POS items into the register cart
-      const reconstructedCart = (order.items || []).map(item => {
+      // Local POS Pre-Sale Quotation: restore local POS items validated against live stock
+      const reconstructedCart: typeof posCart = [];
+      (order.items || []).forEach(item => {
         const existingProduct = products.find(p => p.id === item.product?.id) || item.product;
-        return {
+        if (!existingProduct) return;
+        const availableStock = Math.max(0, Number(existingProduct.stock || 0));
+        if (availableStock <= 0) {
+          stockAdjustNotices.push(`${existingProduct.name} removed (0 in stock)`);
+          return;
+        }
+        const safeQty = Math.min(availableStock, Math.max(1, Number(item.quantity) || 1));
+        if (safeQty < (Number(item.quantity) || 1)) {
+          stockAdjustNotices.push(`${existingProduct.name} adjusted from ${item.quantity} to ${safeQty} (max available)`);
+        }
+        reconstructedCart.push({
           product: existingProduct,
-          quantity: item.quantity,
+          quantity: safeQty,
           price: item.price || existingProduct.price
-        };
+        });
       });
       setPosCart(reconstructedCart);
       setPosDiscount(Number(order.discount || 0));
@@ -4633,7 +4659,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setActiveTab('pos');
     setPosActivePage('register');
     setPosMobileTab('cart');
-    if (!options?.silentAlert) {
+    if (stockAdjustNotices.length > 0) {
+      showAlert(
+        'Stock Adjusted for Quotation',
+        `Loaded Quotation ${order.id} with stock control adjustments:\n${stockAdjustNotices.join('\n')}`,
+        'warning'
+      );
+    } else if (!options?.silentAlert) {
       showAlert(
         isPosQuotation ? 'Quotation Loaded into POS' : 'Order Details Loaded into POS',
         isPosQuotation
@@ -4857,18 +4889,40 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     try {
       const isPosQuotation = isPosPreSaleOrder(order);
+      if (isPosQuotation) {
+        const quotationStockErrors = (order.items || []).filter(item => {
+          const prodId = item.product?.id;
+          const liveProd = prodId ? products.find(p => p.id === prodId) : undefined;
+          const avail = Math.max(0, Number(liveProd?.stock ?? item.product?.stock ?? 0));
+          return avail < (Number(item.quantity) || 1);
+        });
+        if (quotationStockErrors.length > 0) {
+          showAlert(
+            'Insufficient Stock',
+            quotationStockErrors.map(it => {
+              const liveProd = products.find(p => p.id === it.product?.id);
+              return `${it.product?.name || 'Item'}: requested ${it.quantity}, available ${liveProd?.stock ?? 0}`;
+            }).join('\n'),
+            'warning'
+          );
+          return;
+        }
+      }
+
       if (completePOSTransaction && isPosQuotation) {
         await completePOSTransaction(newTx);
       } else {
         if (isPosQuotation) {
-          const stockAdjustments = (order.items || []).map(item => ({
-            productId: item.product?.id,
-            delta: -item.quantity,
-            reason: 'pos_sale',
-            txId: newTx.id
-          }));
+          const stockAdjustments = (order.items || [])
+            .filter(item => Boolean(item.product?.id))
+            .map(item => ({
+              productId: item.product.id,
+              delta: -Number(item.quantity || 1),
+              reason: 'pos_sale',
+              txId: newTx.id
+            }));
           if (stockAdjustments.length > 0) {
-            queueStockDelta(stockAdjustments);
+            await queueStockDelta(stockAdjustments);
           }
         }
         await addPOSTransaction(newTx);
@@ -4966,7 +5020,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     if (!target) return;
 
     const executeResume = () => {
-      setPosCart(target.items);
+      const stockNotices: string[] = [];
+      const validatedItems: typeof posCart = [];
+      target.items.forEach((item) => {
+        const liveProd = products.find((p) => p.id === item.product?.id) || item.product;
+        if (!liveProd) return;
+        const avail = Math.max(0, Number(liveProd.stock || 0));
+        if (avail <= 0) {
+          stockNotices.push(`${liveProd.name} removed (out of stock)`);
+          return;
+        }
+        const safeQty = Math.min(avail, Math.max(1, Number(item.quantity) || 1));
+        if (safeQty < item.quantity) {
+          stockNotices.push(`${liveProd.name} adjusted from ${item.quantity} to ${safeQty}`);
+        }
+        validatedItems.push({ ...item, product: liveProd, quantity: safeQty });
+      });
+
+      setPosCart(validatedItems);
       setPosDiscount(target.discount || 0);
       setPosExtraCosts(target.extraCosts || []);
       setPosCustomerName(target.customerName === 'Walk-in Customer' ? '' : target.customerName);
@@ -4982,7 +5053,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       } catch {}
 
       setShowParkedModal(false);
-      showAlert('Sale Resumed', `Parked sale for "${target.customerName}" loaded into POS terminal.`, 'alert');
+      if (stockNotices.length > 0) {
+        showAlert('Sale Resumed (Stock Adjusted)', `Parked sale resumed with inventory adjustments:\n${stockNotices.join('\n')}`, 'warning');
+      } else {
+        showAlert('Sale Resumed', `Parked sale for "${target.customerName}" loaded into POS terminal.`, 'alert');
+      }
     };
 
     if (posCart.length > 0) {
@@ -5313,8 +5388,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       return;
     }
 
-    // Block checkout on insufficient stock ONLY for regular POS sales (transferred online orders bypass low-stock blocking)
-    const stockErrors = isLinkedOnlineOrder ? [] : posCart.filter(item => {
+    // Strictly validate Offline POS cart stock quantities against live inventory
+    const stockErrors = posCart.filter(item => {
       const current = products.find(p => p.id === item.product.id);
       return !current || Number(current.stock || 0) < item.quantity;
     });
@@ -5452,16 +5527,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         // decrement it, create the receipt, and commit atomically/idempotently.
         await completePOSTransaction(receipt);
       } else {
-        // Atomic stock delta deduction for all receipt items (including transferred online order items and posCart items)
-        const stockDeltaItems = Array.isArray(receipt.items) ? receipt.items : [];
+        // Atomic stock delta deduction for Offline POS items (posCart items; transferred online order items keep local stock untouched)
+        const stockDeltaItems = Array.isArray(receipt.items)
+          ? receipt.items.filter((it: any) => !it?.isTransferredOnlineItem && Boolean(it?.product?.id))
+          : [];
         if (stockDeltaItems.length > 0) {
           const stockAdjustments = stockDeltaItems.map(item => ({
-            productId: item.product?.id,
+            productId: item.product.id,
             delta: -Number(item.quantity || 1),
             reason: 'pos_sale',
             txId: receipt.id
           }));
-          queueStockDelta(stockAdjustments);
+          await queueStockDelta(stockAdjustments);
         }
         await addPOSTransaction(receipt);
       }
@@ -5491,6 +5568,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           discount: isLinkedOnlineOrder ? Number(posLinkedOrder.discount || 0) + receipt.discount : receipt.discount,
           paymentMethod: finalPaymentMethod,
           payment_method: finalPaymentMethod,
+          ...(isSplitPaymentMode
+            ? { splitPayments: splitPaymentsList.filter(p => Number(p.amount) > 0) }
+            : {}),
           paymentStatus: remainingBalance <= 0 ? 'Paid' : (totalPaidAcrossOrder > 0 ? 'Partial' : 'Pending'),
           payment_status: remainingBalance <= 0 ? 'Paid' : (totalPaidAcrossOrder > 0 ? 'Partial' : 'Pending'),
           paidAmount: totalPaidAcrossOrder,
@@ -10597,12 +10677,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                       ) : (
                                         <button
                                           type="button"
+                                          disabled={Boolean(inCart && inCart.quantity >= stock)}
                                           onClick={() => handleAddToCartPOS(p)}
-                                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] shadow-sm transition-all active:scale-95 inline-flex items-center gap-1 cursor-pointer"
-                                          title="Add to register"
+                                          className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold text-[11px] shadow-sm transition-all active:scale-95 inline-flex items-center gap-1 cursor-pointer"
+                                          title={inCart && inCart.quantity >= stock ? `Max stock (${stock}) reached in cart` : 'Add to register'}
                                         >
                                           <Plus className="w-3 h-3" />
-                                          <span>Add</span>
+                                          <span>{inCart && inCart.quantity >= stock ? 'Max' : 'Add'}</span>
                                           {inCart && <span className="bg-white/20 px-1 rounded text-[9px] ml-0.5">{inCart.quantity}</span>}
                                         </button>
                                       )}
@@ -10702,15 +10783,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 ) : (
                                   <button
                                     type="button"
+                                    disabled={Boolean(inCart && inCart.quantity >= stock)}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleAddToCartPOS(p);
                                     }}
-                                    className="px-2.5 py-1 rounded-lg bg-blue-600/10 hover:bg-blue-600 text-blue-600 hover:text-white font-bold text-[10px] transition-all flex items-center gap-1 cursor-pointer"
-                                    title="Add to register"
+                                    className="px-2.5 py-1 rounded-lg bg-blue-600/10 hover:bg-blue-600 disabled:opacity-40 disabled:cursor-not-allowed text-blue-600 hover:text-white font-bold text-[10px] transition-all flex items-center gap-1 cursor-pointer"
+                                    title={inCart && inCart.quantity >= stock ? `Max stock (${stock}) reached in cart` : 'Add to register'}
                                   >
                                     <Plus className="w-3 h-3" />
-                                    <span>Add</span>
+                                    <span>{inCart && inCart.quantity >= stock ? 'Max' : 'Add'}</span>
                                   </button>
                                 )}
                               </div>
@@ -10939,7 +11021,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       return s1 === s2 || (s1.length >= 3 && s2.length >= 3 && (s1.includes(s2) || s2.includes(s1)));
                     };
 
-                    // Extract unique customer suggestions for native browser datalists
+                    // Extract unique customer suggestions across Registered Profiles, Online Orders, and POS Transactions
                     const phoneSuggestions: { phone: string; name: string; email?: string }[] = [];
                     const nameSuggestions: { name: string; phone?: string; email?: string }[] = [];
                     const emailSuggestions: { email: string; name?: string; phone?: string }[] = [];
@@ -10947,11 +11029,81 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     const seenNames = new Set<string>();
                     const seenEmails = new Set<string>();
 
+                    interface UnifiedCustomerDirectoryEntry {
+                      key: string;
+                      id?: string;
+                      name: string;
+                      phone: string;
+                      email: string;
+                      isRegistered: boolean;
+                      outstandingDebit: number;
+                      overdueCount: number;
+                    }
+                    const customerDirMap = new Map<string, UnifiedCustomerDirectoryEntry>();
+
+                    const upsertDirectoryEntry = (entry: {
+                      id?: string;
+                      name: string;
+                      phone: string;
+                      email: string;
+                      isRegistered: boolean;
+                    }) => {
+                      const cName = String(entry.name || '').trim();
+                      const cPhone = String(entry.phone || '').trim();
+                      const cEmail = String(entry.email || '').trim().toLowerCase();
+                      const cPhoneDigits = getDigits(cPhone);
+                      const isIgnored = !cName || cName.toLowerCase() === 'walk-in customer' || cName.toLowerCase() === 'walk-in';
+                      if (isIgnored && !cEmail && cPhoneDigits.length < 6) return;
+
+                      // Find existing matching directory entry
+                      let existingKey: string | null = null;
+                      for (const [k, existing] of customerDirMap.entries()) {
+                        if (
+                          (cEmail && existing.email && existing.email.toLowerCase() === cEmail) ||
+                          (cPhone && existing.phone && isPhoneMatch(existing.phone, cPhone)) ||
+                          (!isIgnored && existing.name.toLowerCase() === cName.toLowerCase())
+                        ) {
+                          existingKey = k;
+                          break;
+                        }
+                      }
+
+                      if (existingKey) {
+                        const existing = customerDirMap.get(existingKey)!;
+                        if (entry.isRegistered) existing.isRegistered = true;
+                        if (entry.id && !existing.id) existing.id = entry.id;
+                        if (!existing.name || existing.name === existing.email.split('@')[0]) {
+                          if (!isIgnored) existing.name = cName;
+                        }
+                        if (!existing.phone && cPhone) existing.phone = cPhone;
+                        if (!existing.email && entry.email) existing.email = entry.email.trim();
+                      } else {
+                        const displayName = !isIgnored
+                          ? cName
+                          : (cEmail ? cEmail.split('@')[0] : cPhone);
+                        const uniqueKey = entry.id || cEmail || (cPhoneDigits.length >= 6 ? cPhoneDigits : displayName.toLowerCase());
+                        customerDirMap.set(uniqueKey, {
+                          key: uniqueKey,
+                          id: entry.id,
+                          name: displayName,
+                          phone: cPhone,
+                          email: entry.email ? entry.email.trim() : '',
+                          isRegistered: entry.isRegistered,
+                          outstandingDebit: 0,
+                          overdueCount: 0,
+                        });
+                      }
+                    };
+
                     (profiles || []).forEach(p => {
                       if (!p) return;
-                      const pName = typeof p.fullName === 'string' ? p.fullName.trim() : (typeof p.email === 'string' ? p.email.split('@')[0] : '');
-                      const pPhone = typeof p.phone === 'string' ? p.phone.trim() : '';
+                      const rawProfileName = p.fullName || (p as any).full_name || (p as any).displayName || (p as any).name || '';
                       const pEmail = typeof p.email === 'string' ? p.email.trim() : '';
+                      const pName = typeof rawProfileName === 'string' && rawProfileName.trim()
+                        ? rawProfileName.trim()
+                        : (pEmail ? pEmail.split('@')[0] : '');
+                      const rawProfilePhone = p.phone || (p as any).phone_number || '';
+                      const pPhone = typeof rawProfilePhone === 'string' ? rawProfilePhone.trim() : String(rawProfilePhone || '').trim();
                       if (pName && !seenNames.has(String(pName || "").toLowerCase()) && String(pName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(pName || "").toLowerCase());
                         nameSuggestions.push({ name: pName, phone: pPhone, email: pEmail });
@@ -10964,13 +11116,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         seenEmails.add(String(pEmail || "").toLowerCase());
                         emailSuggestions.push({ email: pEmail, name: pName, phone: pPhone });
                       }
+                      upsertDirectoryEntry({ id: p.id, name: pName, phone: pPhone, email: pEmail, isRegistered: true });
                     });
 
                     (orders || []).forEach(o => {
                       if (!o) return;
-                      const oName = typeof o.customerName === 'string' ? o.customerName.trim() : '';
-                      const oPhone = typeof o.customerPhone === 'string' ? o.customerPhone.trim() : '';
-                      const oEmail = typeof o.customerEmail === 'string' ? o.customerEmail.trim() : '';
+                      const oName = typeof (o.customerName || o.customer_name) === 'string' ? String(o.customerName || o.customer_name).trim() : '';
+                      const oPhone = typeof (o.customerPhone || o.customer_phone || o.phone) === 'string' ? String(o.customerPhone || o.customer_phone || o.phone).trim() : '';
+                      const oEmail = typeof (o.customerEmail || o.customer_email) === 'string' ? String(o.customerEmail || o.customer_email).trim() : '';
                       if (oName && !seenNames.has(String(oName || "").toLowerCase()) && String(oName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(oName || "").toLowerCase());
                         nameSuggestions.push({ name: oName, phone: oPhone, email: oEmail });
@@ -10983,13 +11136,14 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         seenEmails.add(String(oEmail || "").toLowerCase());
                         emailSuggestions.push({ email: oEmail, name: oName, phone: oPhone });
                       }
+                      upsertDirectoryEntry({ id: o.customerId || o.userId, name: oName, phone: oPhone, email: oEmail, isRegistered: false });
                     });
 
                     (posTransactions || []).forEach(t => {
                       if (!t) return;
-                      const tName = typeof t.customerName === 'string' ? t.customerName.trim() : '';
-                      const tPhone = typeof t.customerPhone === 'string' ? t.customerPhone.trim() : '';
-                      const tEmail = typeof (t as any).customerEmail === 'string' ? (t as any).customerEmail.trim() : '';
+                      const tName = typeof (t.customerName || t.customer_name) === 'string' ? String(t.customerName || t.customer_name).trim() : '';
+                      const tPhone = typeof (t.customerPhone || t.customer_phone) === 'string' ? String(t.customerPhone || t.customer_phone).trim() : '';
+                      const tEmail = typeof ((t as any).customerEmail || (t as any).customer_email) === 'string' ? String((t as any).customerEmail || (t as any).customer_email).trim() : '';
                       if (tName && !seenNames.has(String(tName || "").toLowerCase()) && String(tName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(tName || "").toLowerCase());
                         nameSuggestions.push({ name: tName, phone: tPhone, email: tEmail });
@@ -11002,26 +11156,60 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         seenEmails.add(String(tEmail || "").toLowerCase());
                         emailSuggestions.push({ email: tEmail, name: tName, phone: tPhone });
                       }
+                      upsertDirectoryEntry({ id: (t as any).customerId || (t as any).userId, name: tName, phone: tPhone, email: tEmail, isRegistered: false });
+                    });
+
+                    const unifiedCustomerDirectory = Array.from(customerDirMap.values())
+                      .map((entry) => {
+                        const debitInfo = computeCustomerOutstandingDebit({
+                          customerId: entry.id,
+                          name: entry.name,
+                          phone: entry.phone,
+                          email: entry.email,
+                          profiles,
+                          orders,
+                          posTransactions,
+                          forceRegistered: entry.isRegistered,
+                        });
+                        return {
+                          ...entry,
+                          isRegistered: debitInfo.isRegistered,
+                          outstandingDebit: debitInfo.totalOutstandingDebit,
+                          overdueCount: debitInfo.overdueCount,
+                        };
+                      })
+                      .sort((a, b) => {
+                        if (a.isRegistered !== b.isRegistered) return a.isRegistered ? -1 : 1;
+                        return a.name.localeCompare(b.name);
+                      });
+
+                    const activeDebitSummary = computeCustomerOutstandingDebit({
+                      name: rawName,
+                      phone: rawPhone,
+                      email: rawEmail,
+                      profiles,
+                      orders,
+                      posTransactions,
                     });
 
                     // Match customer profile from profiles or past transactions
-                    const matchedProfile = (profiles || []).find(p => p && (
-                      (cleanPhone && isPhoneMatch(p.phone, cleanPhone)) ||
+                    const matchedProfile = activeDebitSummary.matchedProfile || (profiles || []).find(p => p && (
+                      (cleanPhone && isPhoneMatch(p.phone || (p as any).phone_number, cleanPhone)) ||
                       (cleanEmail && p.email && String(p.email).toLowerCase() === cleanEmail) ||
-                      (cleanName && cleanName.length >= 3 && isNameMatch(p.fullName, cleanName))
+                      (cleanName && cleanName.length >= 3 && isNameMatch(p.fullName || (p as any).full_name || (p as any).displayName, cleanName))
                     ));
 
                     // Compute customer intelligence from orders and POS transactions
                     const custOrders = (orders || []).filter(o => o && (
-                      (cleanPhone && isPhoneMatch(o.customerPhone, cleanPhone)) ||
+                      (cleanPhone && isPhoneMatch(o.customerPhone || o.customer_phone || o.phone, cleanPhone)) ||
                       (cleanEmail && o.customerEmail && String(o.customerEmail).toLowerCase() === cleanEmail) ||
-                      (cleanName && cleanName.length >= 3 && isNameMatch(o.customerName, cleanName))
+                      (cleanName && cleanName.length >= 3 && isNameMatch(o.customerName || o.customer_name, cleanName))
                     ));
 
                     const custPosTx = (posTransactions || []).filter(t => t && (
-                      (cleanPhone && isPhoneMatch(t.customerPhone, cleanPhone)) ||
+                      (cleanPhone && isPhoneMatch(t.customerPhone || t.customer_phone, cleanPhone)) ||
                       (cleanEmail && (t as any).customerEmail && String((t as any).customerEmail).toLowerCase() === cleanEmail) ||
-                      (cleanName && cleanName.length >= 3 && isNameMatch(t.customerName, cleanName))
+                      (cleanName && cleanName.length >= 3 && isNameMatch(t.customerName || t.customer_name, cleanName))
                     ));
 
                     const totalSpend = [
@@ -11031,14 +11219,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     const totalOrdersCount = custOrders.length + custPosTx.length;
 
-                    const customerLoans = custPosTx.filter(t => {
-                      if (!t) return false;
-                      const pm = String(t.paymentMethod || '').toLowerCase();
-                      const isLoan = Boolean(t.isLoan) || pm.includes('loan') || pm.includes('credit') || pm.includes('mkopo') || pm.includes('debt') || pm.includes('deni');
-                      return isLoan && (Number(t.loanBalance) || 0) > 0;
-                    });
-                    const outstandingDebt = customerLoans.reduce((sum, t) => sum + (Number(t.loanBalance) || 0), 0);
-                    const overdueLoans = customerLoans.filter(t => t && t.loanDueDate && !isNaN(new Date(t.loanDueDate).getTime()) && new Date(t.loanDueDate) < new Date());
+                    const outstandingDebt = activeDebitSummary.totalOutstandingDebit;
+                    const overdueLoansCount = activeDebitSummary.overdueCount;
 
                     let tier = 'Standard';
                     let tierColor = 'bg-slate-500/10 text-slate-400 border-slate-500/20';
@@ -11059,17 +11241,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     // Suggested complementary info for 1-click auto-population
                     const suggestedNameFromPhone = (!rawName || isWalkIn) && cleanPhone ? (
                       matchedProfile?.fullName ||
+                      (matchedProfile as any)?.full_name ||
                       phoneSuggestions.find(s => isPhoneMatch(s.phone, cleanPhone))?.name ||
                       custOrders.find(o => o.customerName && isPhoneMatch(o.customerPhone, cleanPhone))?.customerName ||
                       custPosTx.find(t => t.customerName && isPhoneMatch(t.customerPhone, cleanPhone))?.customerName ||
                       ''
                     ) : '';
 
+                    const filteredDirectory = posCustomerPickerSearch.trim()
+                      ? unifiedCustomerDirectory.filter((c) => {
+                          const q = posCustomerPickerSearch.trim().toLowerCase();
+                          return (
+                            c.name.toLowerCase().includes(q) ||
+                            c.phone.toLowerCase().includes(q) ||
+                            c.email.toLowerCase().includes(q)
+                          );
+                        })
+                      : unifiedCustomerDirectory;
+
                     return (
-                      <div className="p-3 rounded-2xl border space-y-2.5 bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80">
+                      <div className="p-3 rounded-2xl border space-y-2.5 bg-slate-50/70 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700/80 relative">
                         {/* Native HTML5 Datalists for fast keyboard auto-fill & suggestion bars */}
                         <datalist id="pos-customer-names-list">
-                          {nameSuggestions.slice(0, 30).map((s, i) => (
+                          {nameSuggestions.map((s, i) => (
                             <option key={`c-name-${i}`} value={s.name}>
                               {s.phone ? `${s.name} (${s.phone})` : s.name}
                             </option>
@@ -11077,7 +11271,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </datalist>
 
                         <datalist id="pos-customer-phones-list">
-                          {phoneSuggestions.slice(0, 30).map((s, i) => (
+                          {phoneSuggestions.map((s, i) => (
                             <option key={`c-phone-${i}`} value={s.phone}>
                               {s.name ? `${s.name} (${s.phone})` : s.phone}
                             </option>
@@ -11085,40 +11279,107 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </datalist>
 
                         <datalist id="pos-customer-emails-list">
-                          {emailSuggestions.slice(0, 30).map((s, i) => (
+                          {emailSuggestions.map((s, i) => (
                             <option key={`c-email-${i}`} value={s.email}>
                               {s.name ? `${s.name} (${s.email})` : s.email}
                             </option>
                           ))}
                         </datalist>
 
-                        <div className="flex items-center justify-between text-[11px] font-bold">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold flex-wrap">
                           <div className="flex items-center gap-1.5">
                             <User className="w-3.5 h-3.5 text-blue-500" />
                             <span className={textTitle}>Customer Info & Intelligence</span>
                           </div>
-                          <div className="flex items-center gap-2">
-                            {profiles.length > 0 && (
-                              <select
-                                onChange={(e) => {
-                                  const prof = profiles.find(p => p && p.id === e.target.value);
-                                  if (prof) {
-                                    setPosCustomerName(prof.fullName || prof.email?.split('@')[0] || '');
-                                    setPosCustomerPhone(prof.phone || '');
-                                    setPosCustomerEmail(prof.email || '');
-                                    triggerHaptic('light');
-                                  }
-                                }}
-                                defaultValue=""
-                                className={`text-[10px] py-0.5 px-2 rounded-lg border font-semibold ${inputBg}`}
-                              >
-                                <option value="" disabled>Registered Customers ({profiles.length})</option>
-                                {profiles.map(p => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.fullName || p.email} {p.phone ? `(${p.phone})` : ''}
-                                  </option>
-                                ))}
-                              </select>
+                          <div className="flex items-center gap-2 relative">
+                            {unifiedCustomerDirectory.length > 0 && (
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPosCustomerPickerOpen(prev => !prev);
+                                    setPosCustomerPickerSearch('');
+                                  }}
+                                  className={`text-[10px] py-1 px-2.5 rounded-lg border font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                    posCustomerPickerOpen
+                                      ? 'bg-blue-600 text-white border-blue-600'
+                                      : inputBg
+                                  }`}
+                                >
+                                  <Users className="w-3 h-3" />
+                                  <span>Select Customer ({unifiedCustomerDirectory.length})</span>
+                                  <ChevronDown className={`w-3 h-3 transition-transform ${posCustomerPickerOpen ? 'rotate-180' : ''}`} />
+                                </button>
+
+                                {posCustomerPickerOpen && (
+                                  <div className={`absolute right-0 top-full mt-1.5 w-72 sm:w-80 rounded-2xl border shadow-2xl z-40 overflow-hidden ${
+                                    isDark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+                                  }`}>
+                                    <div className="p-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
+                                      <Search className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
+                                      <input
+                                        type="text"
+                                        autoFocus
+                                        value={posCustomerPickerSearch}
+                                        onChange={(e) => setPosCustomerPickerSearch(e.target.value)}
+                                        placeholder="Search name, phone, email..."
+                                        className={`w-full text-xs px-1.5 py-1 bg-transparent outline-none font-medium ${textTitle}`}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setPosCustomerPickerOpen(false)}
+                                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                    <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                                      {filteredDirectory.length === 0 ? (
+                                        <div className={`p-3 text-center text-[11px] ${textSub}`}>
+                                          No customers match "{posCustomerPickerSearch}"
+                                        </div>
+                                      ) : (
+                                        filteredDirectory.map((cust) => (
+                                          <button
+                                            key={cust.key}
+                                            type="button"
+                                            onClick={() => {
+                                              setPosCustomerName(cust.name || '');
+                                              setPosCustomerPhone(cust.phone || '');
+                                              setPosCustomerEmail(cust.email || '');
+                                              setPosCustomerPickerOpen(false);
+                                              setPosCustomerPickerSearch('');
+                                              triggerHaptic('light');
+                                            }}
+                                            className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                              isDark ? 'hover:bg-slate-800/80' : 'hover:bg-slate-50'
+                                            }`}
+                                          >
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex items-center gap-1.5">
+                                                <span className={`font-bold text-xs truncate ${textTitle}`}>{cust.name}</span>
+                                                {cust.isRegistered && (
+                                                  <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-black shrink-0">
+                                                    Registered
+                                                  </span>
+                                                )}
+                                              </div>
+                                              <div className={`text-[10px] truncate ${textSub}`}>
+                                                {cust.phone || cust.email || 'No phone/email'}
+                                              </div>
+                                            </div>
+                                            {cust.isRegistered && cust.outstandingDebit > 0 && (
+                                              <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-black whitespace-nowrap shrink-0">
+                                                Debit {formatTZS(cust.outstandingDebit)}
+                                              </span>
+                                            )}
+                                          </button>
+                                        ))
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
                             )}
                             <button
                               type="button"
@@ -11127,6 +11388,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 setPosCustomerPhone('');
                                 setPosCustomerEmail('');
                                 setPosCustomerTin('');
+                                setPosCustomerPickerOpen(false);
                               }}
                               className="text-[10px] text-blue-500 hover:underline font-semibold"
                             >
@@ -11287,12 +11549,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 <span className={`font-extrabold ${textTitle}`}>{totalOrdersCount} purchases</span>
                               </div>
                               <div className="col-span-2 sm:col-span-1">
-                                <span className={`text-[10px] block ${textSub}`}>Outstanding Debt</span>
+                                <span className={`text-[10px] block ${textSub}`}>Outstanding Debit</span>
                                 {outstandingDebt > 0 ? (
-                                  <span className="font-extrabold text-rose-500 flex items-center gap-1">
+                                  <span className="font-extrabold text-rose-500 flex items-center gap-1 flex-wrap">
                                     <AlertTriangle className="w-3 h-3 shrink-0" />
                                     <span>{formatTZS(outstandingDebt)}</span>
-                                    {overdueLoans.length > 0 && <span className="text-[9px] bg-rose-600 text-white px-1 rounded">OVERDUE</span>}
+                                    {overdueLoansCount > 0 && <span className="text-[9px] bg-rose-600 text-white px-1 rounded">OVERDUE</span>}
                                   </span>
                                 ) : (
                                   <span className="font-extrabold text-emerald-500 flex items-center gap-1">
@@ -11454,8 +11716,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                                 <button
                                   type="button"
+                                  disabled={item.quantity >= stock}
                                   onClick={() => handleAddToCartPOS(item.product)}
-                                  className="w-6 h-6 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center text-xs font-bold transition-all active:scale-95"
+                                  className="w-6 h-6 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center text-xs font-bold transition-all active:scale-95"
+                                  title={item.quantity >= stock ? `Max stock (${stock}) reached` : 'Increase quantity'}
                                 >
                                   <Plus className="w-3 h-3" />
                                 </button>
@@ -12246,7 +12510,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           includeVat: posIncludeVat,
                           vatPercentage: posIncludeVat ? posVatPct : 0,
                           status: 'Pending',
-                          paymentMethod: posPaymentMethod,
+                          paymentMethod: isSplitPaymentMode
+                            ? `Split Tender (${splitPaymentsList.filter(p => Number(p.amount) > 0).map(p => p.method.split(' ')[0]).join(' + ')})`
+                            : posPaymentMethod,
+                          ...(isSplitPaymentMode
+                            ? { splitPayments: splitPaymentsList.filter(p => Number(p.amount) > 0) }
+                            : {}),
                           paymentStatus: 'Pending',
                         };
                         setSelectedOrderForInvoice(dummyOrder);
@@ -16004,6 +16273,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           storeSettings={storeSettings}
 
           onUpdateOrder={handleUpdateOrderFromPos}
+
+          profiles={profiles}
+
+          orders={orders}
+
+          posTransactions={posTransactions}
 
         />
 

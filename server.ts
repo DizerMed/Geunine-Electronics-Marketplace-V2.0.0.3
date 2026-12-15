@@ -8003,14 +8003,36 @@ async function startServer() {
     console.error(`FATAL: Build directory not found at ${distPath}`);
   }
 
+  let viteReadyPromise: Promise<any> | null = null;
+  let resolvedViteMiddlewares: any = null;
+
   if (process.env.NODE_ENV !== "production") {
     console.log('--- STARTING VITE DEV SERVER ---');
-    const vite = await createViteServer({
+    viteReadyPromise = createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
+    }).then((vite) => {
+      resolvedViteMiddlewares = vite.middlewares;
+      console.log('Vite middleware mounted.');
+      return vite;
+    }).catch((err) => {
+      console.error('Failed to initialize Vite middleware:', err);
+      throw err;
     });
-    app.use(vite.middlewares);
-    console.log('Vite middleware mounted.');
+
+    app.use(async (req, res, next) => {
+      try {
+        if (!resolvedViteMiddlewares && viteReadyPromise) {
+          await viteReadyPromise;
+        }
+        if (resolvedViteMiddlewares) {
+          return resolvedViteMiddlewares(req, res, next);
+        }
+        return next();
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     console.log('--- STARTING PRODUCTION SERVER ---');
     app.use(express.static(distPath, {

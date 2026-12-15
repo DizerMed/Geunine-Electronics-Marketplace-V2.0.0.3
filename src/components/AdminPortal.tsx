@@ -3763,7 +3763,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const totalInventoryValue = (products || [])
     .filter((p) => Boolean(p) && Boolean(p.isLocalOnly || (p as any).is_local_only || (p as any).islocalonly))
-    .reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
+    .reduce((sum, p) => {
+      const unitCost = Number(p.costPrice ?? (p as any).cost_price ?? 0) || 0;
+      return sum + unitCost * Math.max(0, Number(p.stock || 0));
+    }, 0);
   const recognizedOnlineRevenue = (orders || [])
     .filter(isRecognizedOrder)
     .reduce((sum, o) => sum + Number(o?.totalAmount || 0), 0);

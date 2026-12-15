@@ -98,7 +98,10 @@ export const AdminDashboardTab: React.FC<AdminDashboardTabProps> = ({
   }, [products]);
 
   const totalInventoryValue = useMemo(() => {
-    return localStockProducts.reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
+    return localStockProducts.reduce((sum, p) => {
+      const unitCost = Number(p.costPrice ?? (p as any).cost_price ?? 0) || 0;
+      return sum + unitCost * Math.max(0, Number(p.stock || 0));
+    }, 0);
   }, [localStockProducts]);
 
   const totalLocalStockUnits = useMemo(() => {

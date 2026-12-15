@@ -403,6 +403,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
   const showQuotationDebitStatement =
     docType === 'proforma' &&
+    customerDebitSummary.isRegistered &&
     customerDebitSummary.otherOutstandingDebit > 0;
 
   const priorOutstandingDebit = Math.max(0, customerDebitSummary.otherOutstandingDebit || 0);

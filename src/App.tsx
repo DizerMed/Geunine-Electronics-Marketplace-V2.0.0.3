@@ -651,8 +651,10 @@ export default function App() {
               : Math.max(0, total - paid)))
       : 0;
 
-    // Resolve customer ID (customer_id, customerId, userId, user_id)
-    const customerId = orderData.customerId || orderData.customer_id || orderData.userId || orderData.user_id || user?.id || (user as any)?.uid || undefined;
+    // Resolve customer ID (customer_id, customerId, userId, user_id) without falling back to admin user for POS orders
+    const isPosOrigin = orderData.orderSource === 'pos' || orderData.order_source === 'pos' || orderData.orderType === 'pos_pre_sale' || orderData.order_type === 'pos_pre_sale';
+    const explicitCustomerId = orderData.customerId || orderData.customer_id || orderData.userId || orderData.user_id;
+    const customerId = explicitCustomerId || (!isPosOrigin ? (user?.id || (user as any)?.uid || undefined) : undefined);
 
     // Resolve loan due date / deadline
     const loanDueDateVal = isLoan

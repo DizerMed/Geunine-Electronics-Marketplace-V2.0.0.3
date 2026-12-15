@@ -390,27 +390,34 @@ export function computeCustomerOutstandingDebit(params: {
       const rawPEmail = String(p.email || '').trim().toLowerCase();
       const pEmail = ignoredEmails.has(rawPEmail) ? '' : rawPEmail;
       const pPhone = p.phone || p.phone_number || '';
-      const pName = p.fullName || p.full_name || p.displayName || p.name || '';
       return Boolean(
         (cleanId && pId && pId === cleanId) ||
         (cleanEmail && pEmail && pEmail === cleanEmail) ||
-        (phone && isPhoneMatch(pPhone, phone)) ||
-        isNameExactMatch(pName)
+        (phone && isPhoneMatch(pPhone, phone))
       );
     }) || null;
 
   const isRegistered = Boolean(matchedProfile || forceRegistered);
 
-  // Build expanded customer matchers using matchedProfile details too if available
+  if (!isRegistered) {
+    return {
+      isRegistered: false,
+      matchedProfile: null,
+      totalOutstandingDebit: 0,
+      otherOutstandingDebit: 0,
+      unpaidCount: 0,
+      overdueCount: 0,
+      otherUnpaidCount: 0,
+      otherOverdueCount: 0,
+    };
+  }
+
+  // Build expanded customer matchers strictly using IDs, emails, and phones (never names)
   const matchIds = new Set<string>([cleanId, String(matchedProfile?.id || '').trim()].filter(Boolean));
   const rawMatchedEmail = String(matchedProfile?.email || '').trim().toLowerCase();
   const matchedProfileEmail = ignoredEmails.has(rawMatchedEmail) ? '' : rawMatchedEmail;
   const matchEmails = new Set<string>([cleanEmail, matchedProfileEmail].filter(Boolean));
   const matchPhones = [phone, matchedProfile?.phone, matchedProfile?.phone_number].filter((v) => getDigits(v).length >= 6);
-  const matchNames = new Set<string>(
-    [cleanName, String(matchedProfile?.fullName || matchedProfile?.full_name || matchedProfile?.displayName || matchedProfile?.name || '').trim().toLowerCase()]
-      .filter((n) => n.length >= 3 && !ignoredNames.has(n))
-  );
 
   const recordMatchesCustomer = (rec: any): boolean => {
     if (!rec) return false;
@@ -418,12 +425,10 @@ export function computeCustomerOutstandingDebit(params: {
     const rawREmail = String(rec.customerEmail || rec.customer_email || '').trim().toLowerCase();
     const rEmail = ignoredEmails.has(rawREmail) ? '' : rawREmail;
     const rPhone = rec.customerPhone || rec.customer_phone || rec.phone || '';
-    const rName = getLoanCustomerName(rec).trim().toLowerCase();
 
     if (rId && matchIds.has(rId)) return true;
     if (rEmail && matchEmails.has(rEmail)) return true;
     if (rPhone && matchPhones.some((mp) => isPhoneMatch(rPhone, mp))) return true;
-    if (rName && !ignoredNames.has(rName) && matchNames.has(rName)) return true;
     return false;
   };
 

@@ -17,7 +17,7 @@ import { shareProduct } from '../utils/share';
 import { exportProductsToCSV, exportSalesToCSV, exportLoansToCSV, exportTaxJournalToCSV } from '../utils/exportData';
 import { triggerHaptic } from '../utils/haptics';
 import { isLoanTransaction } from '../utils/loanUtils';
-import { LayoutDashboard, Package, ShoppingCart, Users, BarChart3, Plus, Search, ShieldCheck, AlertTriangle, Edit, Trash2, Printer, CheckCircle, RefreshCw, DollarSign, ArrowUpRight, Check, X, QrCode, User, Mail, MapPin, Copy, Camera, Scan, Zap, Sparkles, Sun, Moon, Monitor, Settings, Tag, Tags, Upload, UploadCloud, Type, Image as ImageIcon, Eye, Grid, List, FolderPlus, Globe, Link, Lock, LogOut, Truck, Phone, Key, MessageCircle, Download, UserCheck, UserX, Calendar, BadgeCheck, Bell, BellRing, Award, FileSpreadsheet, ExternalLink, ShieldAlert, ChevronRight, Activity, Filter, Database, Server, HardDrive, CheckCircle2, Menu, Keyboard, Command, Save, FileText, Star, GripVertical, ArrowLeftRight, ImagePlus, ZoomIn, Layers, Move, Share2, ChevronUp, ChevronDown, ArrowLeft, ArrowRight, Pause, RotateCcw, Minus, Percent, Banknote, History, Wifi, WifiOff, FileCheck2, Split, Barcode, Hash, CreditCard, Store, PackagePlus, Clock, Flame, Undo2 } from 'lucide-react';
+import { LayoutDashboard, Package, ShoppingCart, Users, BarChart3, Plus, Search, ShieldCheck, AlertTriangle, Edit, Trash2, Printer, CheckCircle, RefreshCw, DollarSign, ArrowUpRight, Check, X, QrCode, User, Mail, MapPin, Copy, Camera, Scan, Zap, Sparkles, Sun, Moon, Monitor, Settings, Tag, Tags, Upload, UploadCloud, Type, Image as ImageIcon, Eye, Grid, List, FolderPlus, Globe, Link, Lock, LogOut, Truck, Phone, Key, MessageCircle, Download, UserCheck, UserX, UserPlus, Calendar, BadgeCheck, Bell, BellRing, Award, FileSpreadsheet, ExternalLink, ShieldAlert, ChevronRight, Activity, Filter, Database, Server, HardDrive, CheckCircle2, Menu, Keyboard, Command, Save, FileText, Star, GripVertical, ArrowLeftRight, ImagePlus, ZoomIn, Layers, Move, Share2, ChevronUp, ChevronDown, ArrowLeft, ArrowRight, Pause, RotateCcw, Minus, Percent, Banknote, History, Wifi, WifiOff, FileCheck2, Split, Barcode, Hash, CreditCard, Store, PackagePlus, Clock, Flame, Undo2 } from 'lucide-react';
 import { DiscountCountdown } from './DiscountCountdown';
 import { AdminGlobalSearchBar } from './AdminGlobalSearchBar';
 import { calculateProductSearchScore } from '../utils/adminSearch';
@@ -3298,6 +3298,91 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [posCustomerPhone, setPosCustomerPhone] = useState('');
   const [posCustomerEmail, setPosCustomerEmail] = useState('');
   const [posCustomerTin, setPosCustomerTin] = useState('');
+  const [posCustomerId, setPosCustomerId] = useState('');
+  const [isPosRegisterCustomerOpen, setIsPosRegisterCustomerOpen] = useState(false);
+  const [posRegName, setPosRegName] = useState('');
+  const [posRegPhone, setPosRegPhone] = useState('');
+  const [posRegEmail, setPosRegEmail] = useState('');
+  const [posRegAddress, setPosRegAddress] = useState('');
+
+  const posResolvedRegisteredProfile = useMemo(() => {
+    if (posCustomerId) {
+      return (profiles || []).find(p => p && String(p.id) === String(posCustomerId)) || null;
+    }
+    const cleanPhone = String(posCustomerPhone || '').trim();
+    const cleanEmail = String(posCustomerEmail || '').trim().toLowerCase();
+    const getDigits = (val: unknown): string => String(val || '').replace(/[^0-9]/g, '');
+    const isPhoneMatch = (p1: unknown, p2: unknown): boolean => {
+      const d1 = getDigits(p1);
+      const d2 = getDigits(p2);
+      if (!d1 || !d2 || d1.length < 6 || d2.length < 6) return false;
+      if (d1 === d2) return true;
+      return d1.slice(-8).length === 8 && d1.slice(-8) === d2.slice(-8);
+    };
+    return (profiles || []).find(p => p && (
+      (cleanPhone && isPhoneMatch(p.phone || (p as any).phone_number, cleanPhone)) ||
+      (cleanEmail && p.email && String(p.email).toLowerCase() === cleanEmail)
+    )) || null;
+  }, [posCustomerId, posCustomerPhone, posCustomerEmail, profiles]);
+
+  const handleRegisterPosCustomer = async () => {
+    if (!posRegName.trim() || !posRegPhone.trim()) {
+      showAlert('Customer Name & Phone Required', 'Please enter both full name and phone number to register a customer.', 'warning');
+      return;
+    }
+    const cleanPhone = formatTzPhone(posRegPhone.trim());
+    const existing = (profiles || []).find(p => p && (p.phone === cleanPhone || (p.email && posRegEmail && p.email.toLowerCase() === posRegEmail.toLowerCase().trim())));
+    if (existing) {
+      showAlert('Customer Already Registered', `A registered customer with this phone or email already exists ("${existing.fullName || (existing as any).full_name}"). Selecting them automatically.`, 'alert');
+      setPosCustomerId(existing.id);
+      setPosCustomerName(existing.fullName || (existing as any).full_name || '');
+      setPosCustomerPhone(existing.phone || cleanPhone);
+      setPosCustomerEmail(existing.email || '');
+      setIsPosRegisterCustomerOpen(false);
+      setPosRegName('');
+      setPosRegPhone('');
+      setPosRegEmail('');
+      setPosRegAddress('');
+      return;
+    }
+
+    const newId = `cust_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newProfile: UserProfile = {
+      id: newId,
+      fullName: posRegName.trim(),
+      phone: cleanPhone,
+      email: posRegEmail.trim() || undefined,
+      address: posRegAddress.trim() || undefined,
+      role: 'customer',
+    };
+    (newProfile as any).createdAt = new Date().toISOString();
+
+    try {
+      if (updateCustomerProfile) {
+        await updateCustomerProfile(newProfile);
+      } else {
+        await fetch('/api/data/profiles', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newProfile)
+        });
+      }
+      setPosCustomerId(newId);
+      setPosCustomerName(newProfile.fullName);
+      setPosCustomerPhone(newProfile.phone || '');
+      setPosCustomerEmail(newProfile.email || '');
+      setIsPosRegisterCustomerOpen(false);
+      setPosRegName('');
+      setPosRegPhone('');
+      setPosRegEmail('');
+      setPosRegAddress('');
+      triggerHaptic('success');
+      showAlert('Customer Registered Successfully', `Customer "${newProfile.fullName}" has been registered successfully and selected for this sale.`, 'alert');
+    } catch (err: any) {
+      console.error('Failed to register POS customer:', err);
+      showAlert('Registration Failed', err?.message || 'Could not register customer.', 'error');
+    }
+  };
   const [posCustomerPickerOpen, setPosCustomerPickerOpen] = useState(false);
   const [posCustomerPickerSearch, setPosCustomerPickerSearch] = useState('');
   const [posTenderedAmount, setPosTenderedAmount] = useState<number>(0);
@@ -4488,6 +4573,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setPosCustomerPhone('');
     setPosCustomerEmail('');
     setPosCustomerTin('');
+    setPosCustomerId('');
     setPosTransactionDate('');
     setPosLinkedOrder(null);
   };
@@ -4519,13 +4605,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       return;
     }
 
-    const orderId = `ORD-POS-${Date.now().toString().slice(-6)}`;
-    const quotationNum = `Q-${Math.floor(100000 + Math.random() * 900000)}`;
-    const activeCashier = profile?.fullName || profile?.displayName || profile?.full_name || user?.email || 'Counter Cashier';
-    const quotationDate = posTransactionDate ? new Date(posTransactionDate).toISOString() : new Date().toISOString();
-    const quotationExpiry = getPosQuotationExpiry(quotationDate);
-    if (!quotationExpiry.isValid) return;
-
     const pmQuote = (posPaymentMethod || '').toLowerCase();
     const isCreditCardQuote = pmQuote.includes('credit card') || pmQuote.includes('card') || pmQuote.includes('visa') || pmQuote.includes('mastercard');
     const isLoanQuote = Boolean(
@@ -4543,11 +4622,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       posLoanGuarantorName ||
       (posLoanDownPayment > 0 && posTotal > posLoanDownPayment)
     );
+
+    if (isLoanQuote && !posResolvedRegisteredProfile && !posCustomerId) {
+      showAlert('Registered Customer Required', 'Saving a Loan / Credit quotation requires a registered customer account. Please select a registered client or click "Register Customer" first.', 'warning');
+      return;
+    }
+
+    const orderId = `ORD-POS-${Date.now().toString().slice(-6)}`;
+    const quotationNum = `Q-${Math.floor(100000 + Math.random() * 900000)}`;
+    const activeCashier = profile?.fullName || profile?.displayName || profile?.full_name || user?.email || 'Counter Cashier';
+    const quotationDate = posTransactionDate ? new Date(posTransactionDate).toISOString() : new Date().toISOString();
+    const quotationExpiry = getPosQuotationExpiry(quotationDate);
+    if (!quotationExpiry.isValid) return;
+
     const quoteDownPayment = isLoanQuote ? Math.max(0, Number(posLoanDownPayment) || 0) : 0;
     const quoteLoanBalance = isLoanQuote ? Math.max(0, posTotal - quoteDownPayment) : 0;
     const quoteDueDate = isLoanQuote
       ? (posLoanDueDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0])
       : undefined;
+
+    const assignedCustomerId = posResolvedRegisteredProfile?.id || posCustomerId || undefined;
 
     const newOrder: Order = {
       id: orderId,
@@ -4560,6 +4654,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       phone: posCustomerPhone.trim() || '',
       customerEmail: posCustomerEmail.trim() || '',
       customer_email: posCustomerEmail.trim() || '',
+      customerId: assignedCustomerId,
+      customer_id: assignedCustomerId,
+      userId: assignedCustomerId,
+      user_id: assignedCustomerId,
       shippingAddress: 'In-Store Counter Pickup',
       shipping_address: 'In-Store Counter Pickup',
       items: posCart.map(item => ({
@@ -5388,6 +5486,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleConvertPosToLoan = (downPayment: number) => {
+    if (!posResolvedRegisteredProfile && !posCustomerId) {
+      showAlert('Registered Customer Required', 'Selling by Loan / Credit requires a registered customer account. Please select a registered client or click "Register Customer" first.', 'warning');
+      return;
+    }
     setIsSplitPaymentMode(false);
     setPosPaymentMethod('Loan / Credit');
     setPosLoanDownPayment(Math.max(0, downPayment));
@@ -5470,6 +5572,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )
     );
 
+    if (isOrderLoan && !posResolvedRegisteredProfile && !posCustomerId) {
+      showAlert('Registered Customer Required', 'Sell by Loan / Credit requires a registered customer account. Please select a registered client or click "Register Customer" first.', 'warning');
+      return;
+    }
+
+    const assignedCustomerId = posResolvedRegisteredProfile?.id || posCustomerId || undefined;
+
     const finalPaymentMethod = isSplitPaymentMode
       ? `Split Tender (${splitPaymentsList.filter(p => Number(p.amount) > 0).map(p => p.method.split(' ')[0]).join(' + ')})`
       : posPaymentMethod;
@@ -5512,6 +5621,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       customerPhone: String(posCustomerPhone || '').trim() || (isOrderLoan ? String(posLoanGuarantorPhone || '').trim() : undefined) || undefined,
       customerEmail: String(posCustomerEmail || '').trim() || undefined,
       customerTin: String(posCustomerTin || '').trim() || undefined,
+      customerId: assignedCustomerId,
+      customer_id: assignedCustomerId,
+      userId: assignedCustomerId,
+      user_id: assignedCustomerId,
       orderReference: !isSplitPaymentMode && String(posPaymentReference || '').trim()
         ? String(posPaymentReference).trim()
         : (posLinkedOrder ? posLinkedOrder.id : undefined),
@@ -11233,7 +11346,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         return a.name.localeCompare(b.name);
                       });
 
+                    const posResolvedRegisteredProfile = useMemo(() => {
+                      if (posCustomerId) {
+                        return (profiles || []).find(p => p && String(p.id) === String(posCustomerId)) || null;
+                      }
+                      return (profiles || []).find(p => p && (
+                        (cleanPhone && isPhoneMatch(p.phone || (p as any).phone_number, cleanPhone)) ||
+                        (cleanEmail && p.email && String(p.email).toLowerCase() === cleanEmail)
+                      )) || null;
+                    }, [posCustomerId, cleanPhone, cleanEmail, profiles]);
+
                     const activeDebitSummary = computeCustomerOutstandingDebit({
+                      customerId: posCustomerId || posResolvedRegisteredProfile?.id,
                       name: rawName,
                       phone: rawPhone,
                       email: rawEmail,
@@ -11242,12 +11366,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       posTransactions,
                     });
 
-                    // Match customer profile from profiles or past transactions
-                    const matchedProfile = activeDebitSummary.matchedProfile || (profiles || []).find(p => p && (
-                      (cleanPhone && isPhoneMatch(p.phone || (p as any).phone_number, cleanPhone)) ||
-                      (cleanEmail && p.email && String(p.email).toLowerCase() === cleanEmail) ||
-                      (cleanName && cleanName.length >= 3 && isNameMatch(p.fullName || (p as any).full_name || (p as any).displayName, cleanName))
-                    ));
+                    // Match customer profile strictly from ID or matched summary
+                    const matchedProfile = posResolvedRegisteredProfile || activeDebitSummary.matchedProfile;
 
                     // Compute customer intelligence from orders and POS transactions
                     const custOrders = (orders || []).filter(o => o && (
@@ -12368,6 +12488,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         <Banknote className="w-4 h-4 text-amber-500" />
                         <span>Credit / Installment Sale Terms</span>
                       </div>
+
+                      {!posResolvedRegisteredProfile && !posCustomerId && (
+                        <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-600 dark:text-rose-300 text-xs font-bold flex items-center justify-between gap-2">
+                          <span>⚠ Credit/Loan sales require a registered customer account.</span>
+                          <button
+                            type="button"
+                            onClick={() => setIsPosRegisterCustomerOpen(true)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-black hover:bg-rose-500 shrink-0 cursor-pointer"
+                          >
+                            Register Customer Now
+                          </button>
+                        </div>
+                      )}
                       
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -18147,6 +18280,92 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       )}
 
 
+
+      {/* Quick POS Customer Registration Modal */}
+      {isPosRegisterCustomerOpen && (
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
+          <div className={`max-w-md w-full rounded-3xl border p-6 space-y-4 shadow-2xl ${modalBg}`}>
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-blue-600 text-white">
+                  <UserPlus className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className={`font-black text-base ${textTitle}`}>Register New Customer</h3>
+                  <p className={`text-xs ${textSub}`}>Required for Credit / Loan sales and debtor tracking</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPosRegisterCustomerOpen(false)}
+                className="p-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold mb-1 opacity-80">Full Name *</label>
+                <input
+                  type="text"
+                  value={posRegName}
+                  onChange={e => setPosRegName(e.target.value)}
+                  placeholder="e.g. John Doe"
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1 opacity-80">Phone Number *</label>
+                <input
+                  type="tel"
+                  value={posRegPhone}
+                  onChange={e => setPosRegPhone(e.target.value)}
+                  placeholder="e.g. +255 712 345 678"
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1 opacity-80">Email Address (Optional)</label>
+                <input
+                  type="email"
+                  value={posRegEmail}
+                  onChange={e => setPosRegEmail(e.target.value)}
+                  placeholder="e.g. customer@example.com"
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border ${inputBg}`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1 opacity-80">Physical Address (Optional)</label>
+                <input
+                  type="text"
+                  value={posRegAddress}
+                  onChange={e => setPosRegAddress(e.target.value)}
+                  placeholder="e.g. Kariakoo, Dar es Salaam"
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-semibold border ${inputBg}`}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setIsPosRegisterCustomerOpen(false)}
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold border border-slate-300 dark:border-slate-700 text-slate-400 hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleRegisterPosCustomer}
+                className="flex-1 py-2.5 rounded-xl text-xs font-black bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 cursor-pointer"
+              >
+                Register & Select
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <POSSalePreviewModal
         isOpen={showPOSSalePreview}

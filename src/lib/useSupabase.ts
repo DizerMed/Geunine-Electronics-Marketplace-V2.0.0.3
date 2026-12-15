@@ -368,6 +368,8 @@ function normalizeClientItem<T>(tableName: string, item: any): T {
 
     if ((isCreditCardNorm || isStandardCashOrMobileNorm) && !hasExplicitLoanMethodNorm) {
       clone.isLoan = false;
+    } else if (hasExplicitLoanMethodNorm) {
+      clone.isLoan = true;
     } else if (clone.is_loan !== undefined && clone.is_loan !== null) {
       clone.isLoan = Boolean(clone.is_loan);
     } else if (clone.isloan !== undefined && clone.isloan !== null) {
@@ -376,7 +378,7 @@ function normalizeClientItem<T>(tableName: string, item: any): T {
       const hasLoanBal = (clone.loan_balance !== undefined && Number(clone.loan_balance) > 0) || (clone.loanBalance !== undefined && Number(clone.loanBalance) > 0);
       const hasExplicitLoanDue = Boolean(clone.loan_due_date || clone.loanDueDate);
 
-      if (hasExplicitLoanMethodNorm || (hasLoanBal && hasExplicitLoanDue)) {
+      if (hasLoanBal && hasExplicitLoanDue) {
         clone.isLoan = true;
       } else {
         clone.isLoan = false;

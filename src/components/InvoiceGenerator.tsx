@@ -132,15 +132,25 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
       customerOutstandingDebit !== undefined
         ? Math.max(0, Number(customerOutstandingDebit) || 0)
         : summary.totalOutstandingDebit;
+    const resolvedOtherOutstandingDebit =
+      customerOutstandingDebit !== undefined
+        ? Math.max(0, Number(customerOutstandingDebit) || 0)
+        : summary.otherOutstandingDebit;
     const resolvedLoansCount =
       customerOutstandingLoansCount !== undefined
         ? Number(customerOutstandingLoansCount) || 0
         : summary.unpaidCount;
+    const resolvedOtherLoansCount =
+      customerOutstandingLoansCount !== undefined
+        ? Number(customerOutstandingLoansCount) || 0
+        : summary.otherUnpaidCount;
     return {
       ...summary,
       isRegistered: resolvedIsRegistered,
       totalOutstandingDebit: resolvedOutstandingDebit,
+      otherOutstandingDebit: resolvedOtherOutstandingDebit,
       unpaidCount: resolvedLoansCount,
+      otherUnpaidCount: resolvedOtherLoansCount,
     };
   }, [
     order.customerId,
@@ -393,7 +403,6 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
   const showQuotationDebitStatement =
     docType === 'proforma' &&
-    customerDebitSummary.isRegistered &&
     customerDebitSummary.otherOutstandingDebit > 0;
 
   const priorOutstandingDebit = Math.max(0, customerDebitSummary.otherOutstandingDebit || 0);
@@ -2209,14 +2218,14 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                {customerDebitSummary.unpaidCount > 0 && (
+                {customerDebitSummary.otherUnpaidCount > 0 && (
                   <span className="text-[9px] font-extrabold px-2 py-0.5 rounded bg-slate-800 text-slate-200 border border-slate-700">
-                    {customerDebitSummary.unpaidCount} Open Balance{customerDebitSummary.unpaidCount > 1 ? 's' : ''}
+                    {customerDebitSummary.otherUnpaidCount} Open Balance{customerDebitSummary.otherUnpaidCount > 1 ? 's' : ''}
                   </span>
                 )}
-                {customerDebitSummary.overdueCount > 0 && (
+                {customerDebitSummary.otherOverdueCount > 0 && (
                   <span className="text-[9px] font-black px-2 py-0.5 rounded bg-amber-400 text-slate-950">
-                    {customerDebitSummary.overdueCount} Overdue
+                    {customerDebitSummary.otherOverdueCount} Overdue
                   </span>
                 )}
               </div>
@@ -2917,9 +2926,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               <div className="bg-white rounded-xl border-2 border-slate-900 overflow-hidden text-[9.5px]">
                 <div className="bg-slate-900 text-white px-2.5 py-1.5 flex items-center justify-between gap-2 font-black uppercase text-[8.5px] tracking-wider">
                   <span>Account Balance & Debit</span>
-                  {customerDebitSummary.unpaidCount > 0 && (
+                  {customerDebitSummary.otherUnpaidCount > 0 && (
                     <span className="text-[7.5px] bg-slate-800 border border-slate-700 px-1.5 py-0.2 rounded text-slate-200">
-                      {customerDebitSummary.unpaidCount} Open
+                      {customerDebitSummary.otherUnpaidCount} Open
                     </span>
                   )}
                 </div>

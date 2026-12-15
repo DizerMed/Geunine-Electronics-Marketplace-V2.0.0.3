@@ -4526,6 +4526,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     const quotationExpiry = getPosQuotationExpiry(quotationDate);
     if (!quotationExpiry.isValid) return;
 
+    const pmQuote = (posPaymentMethod || '').toLowerCase();
+    const isCreditCardQuote = pmQuote.includes('credit card') || pmQuote.includes('card') || pmQuote.includes('visa') || pmQuote.includes('mastercard');
+    const isLoanQuote = Boolean(
+      (!isSplitPaymentMode && !isCreditCardQuote && (
+        pmQuote.includes('loan') ||
+        pmQuote.includes('installment') ||
+        pmQuote.includes('mkopo') ||
+        pmQuote.includes('debt') ||
+        pmQuote.includes('deni') ||
+        pmQuote.includes('store credit') ||
+        (pmQuote.includes('credit') && !isCreditCardQuote)
+      )) ||
+      posLoanDueDate ||
+      posLoanNationalId ||
+      posLoanGuarantorName ||
+      (posLoanDownPayment > 0 && posTotal > posLoanDownPayment)
+    );
+    const quoteDownPayment = isLoanQuote ? Math.max(0, Number(posLoanDownPayment) || 0) : 0;
+    const quoteLoanBalance = isLoanQuote ? Math.max(0, posTotal - quoteDownPayment) : 0;
+    const quoteDueDate = isLoanQuote
+      ? (posLoanDueDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0])
+      : undefined;
+
     const newOrder: Order = {
       id: orderId,
       createdAt: quotationDate,
@@ -4554,7 +4577,29 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       vatPercentage: posIncludeVat ? posVatPct : 0,
       status: 'Pending',
       paymentMethod: posPaymentMethod || 'Pending Verification',
-      paymentStatus: 'Pending',
+      paymentStatus: quoteDownPayment > 0 ? 'Partial' : 'Pending',
+      ...(isLoanQuote ? {
+        isLoan: true,
+        is_loan: true,
+        downPayment: quoteDownPayment,
+        down_payment: quoteDownPayment,
+        paidAmount: quoteDownPayment,
+        paid_amount: quoteDownPayment,
+        loanBalance: quoteLoanBalance,
+        loan_balance: quoteLoanBalance,
+        outstandingBalance: quoteLoanBalance,
+        outstanding_balance: quoteLoanBalance,
+        loanDueDate: quoteDueDate,
+        loan_due_date: quoteDueDate,
+        loanNationalId: posLoanNationalId.trim() || undefined,
+        loan_national_id: posLoanNationalId.trim() || undefined,
+        loanGuarantorName: posLoanGuarantorName.trim() || undefined,
+        loan_guarantor_name: posLoanGuarantorName.trim() || undefined,
+        loanGuarantorPhone: posLoanGuarantorPhone.trim() || undefined,
+        loan_guarantor_phone: posLoanGuarantorPhone.trim() || undefined,
+        loanStatus: quoteLoanBalance > 0 ? (quoteDownPayment > 0 ? 'partial' : 'unpaid') : 'paid',
+        loan_status: quoteLoanBalance > 0 ? (quoteDownPayment > 0 ? 'partial' : 'unpaid') : 'paid',
+      } : {}),
       orderType: 'pos_pre_sale',
       order_type: 'pos_pre_sale',
       orderSource: 'pos',
@@ -10995,7 +11040,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     const cleanPhone = rawPhone.trim().replace(/[^0-9+]/g, '');
                     const cleanName = String(rawName || '').trim().toLowerCase();
-                    const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+                    const ignoredPosEmails = new Set(['customer@example.com', 'walkin@example.com', 'none@example.com', 'na@example.com', 'n/a', '']);
+                    const rawEmailLower = String(rawEmail || '').trim().toLowerCase();
+                    const cleanEmail = ignoredPosEmails.has(rawEmailLower) ? '' : rawEmailLower;
 
                     // Digits-only normalizer for tolerant phone matching (e.g. +255 712 345 vs 0712345)
                     const getDigits = (val: unknown): string => {
@@ -11050,7 +11097,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     }) => {
                       const cName = String(entry.name || '').trim();
                       const cPhone = String(entry.phone || '').trim();
-                      const cEmail = String(entry.email || '').trim().toLowerCase();
+                      const rawCEmail = String(entry.email || '').trim().toLowerCase();
+                      const cEmail = ignoredPosEmails.has(rawCEmail) ? '' : rawCEmail;
                       const cPhoneDigits = getDigits(cPhone);
                       const isIgnored = !cName || cName.toLowerCase() === 'walk-in customer' || cName.toLowerCase() === 'walk-in';
                       if (isIgnored && !cEmail && cPhoneDigits.length < 6) return;
@@ -11076,7 +11124,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           if (!isIgnored) existing.name = cName;
                         }
                         if (!existing.phone && cPhone) existing.phone = cPhone;
-                        if (!existing.email && entry.email) existing.email = entry.email.trim();
+                        if (!existing.email && cEmail) existing.email = entry.email.trim();
                       } else {
                         const displayName = !isIgnored
                           ? cName
@@ -11087,7 +11135,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           id: entry.id,
                           name: displayName,
                           phone: cPhone,
-                          email: entry.email ? entry.email.trim() : '',
+                          email: cEmail ? entry.email.trim() : '',
                           isRegistered: entry.isRegistered,
                           outstandingDebit: 0,
                           overdueCount: 0,
@@ -11123,7 +11171,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       if (!o) return;
                       const oName = typeof (o.customerName || o.customer_name) === 'string' ? String(o.customerName || o.customer_name).trim() : '';
                       const oPhone = typeof (o.customerPhone || o.customer_phone || o.phone) === 'string' ? String(o.customerPhone || o.customer_phone || o.phone).trim() : '';
-                      const oEmail = typeof (o.customerEmail || o.customer_email) === 'string' ? String(o.customerEmail || o.customer_email).trim() : '';
+                      const oEmailRaw = typeof (o.customerEmail || o.customer_email) === 'string' ? String(o.customerEmail || o.customer_email).trim() : '';
+                      const oEmail = ignoredPosEmails.has(oEmailRaw.toLowerCase()) ? '' : oEmailRaw;
                       if (oName && !seenNames.has(String(oName || "").toLowerCase()) && String(oName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(oName || "").toLowerCase());
                         nameSuggestions.push({ name: oName, phone: oPhone, email: oEmail });
@@ -11143,7 +11192,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       if (!t) return;
                       const tName = typeof (t.customerName || t.customer_name) === 'string' ? String(t.customerName || t.customer_name).trim() : '';
                       const tPhone = typeof (t.customerPhone || t.customer_phone) === 'string' ? String(t.customerPhone || t.customer_phone).trim() : '';
-                      const tEmail = typeof ((t as any).customerEmail || (t as any).customer_email) === 'string' ? String((t as any).customerEmail || (t as any).customer_email).trim() : '';
+                      const tEmailRaw = typeof ((t as any).customerEmail || (t as any).customer_email) === 'string' ? String((t as any).customerEmail || (t as any).customer_email).trim() : '';
+                      const tEmail = ignoredPosEmails.has(tEmailRaw.toLowerCase()) ? '' : tEmailRaw;
                       if (tName && !seenNames.has(String(tName || "").toLowerCase()) && String(tName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(tName || "").toLowerCase());
                         nameSuggestions.push({ name: tName, phone: tPhone, email: tEmail });
@@ -11376,7 +11426,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                                   {cust.phone || cust.email || 'No phone/email'}
                                                 </div>
                                               </div>
-                                              {cust.isRegistered && cust.outstandingDebit > 0 && (
+                                              {cust.outstandingDebit > 0 && (
                                                 <span className="text-[9.5px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-500 font-black whitespace-nowrap shrink-0">
                                                   Debit {formatTZS(cust.outstandingDebit)}
                                                 </span>
@@ -12502,6 +12552,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             price: getPosItemUnitPrice(item)
                           }))
                         ];
+                        const previewDueDate = isPosOrderLoan
+                          ? (posLoanDueDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0])
+                          : undefined;
+                        const previewDownPayment = isPosOrderLoan ? Math.max(0, Number(posLoanDownPayment) || 0) : 0;
                         const dummyOrder: Order = {
                           id: isLinkedOnlineOrder && posLinkedOrder ? posLinkedOrder.id : `PRO-${Date.now().toString().slice(-6)}`,
                           createdAt: quoteDate,
@@ -12526,7 +12580,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           ...(isSplitPaymentMode
                             ? { splitPayments: splitPaymentsList.filter(p => Number(p.amount) > 0) }
                             : {}),
-                          paymentStatus: 'Pending',
+                          ...(isPosOrderLoan
+                            ? {
+                                isLoan: true,
+                                downPayment: previewDownPayment,
+                                paidAmount: previewDownPayment,
+                                loanBalance: Math.max(0, posTotal - previewDownPayment),
+                                loanDueDate: previewDueDate,
+                                loanNationalId: posLoanNationalId.trim() || undefined,
+                                loanGuarantorName: posLoanGuarantorName.trim() || undefined,
+                                loanGuarantorPhone: posLoanGuarantorPhone.trim() || undefined,
+                              }
+                            : {}),
+                          paymentStatus: previewDownPayment > 0 ? 'Partial' : 'Pending',
                         };
                         setSelectedOrderForInvoice(dummyOrder);
                       }}

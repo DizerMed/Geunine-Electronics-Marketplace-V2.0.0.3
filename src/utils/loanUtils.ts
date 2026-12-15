@@ -175,12 +175,12 @@ export function isLoanTransaction(tx: Partial<POSTransaction> & Record<string, a
     return false;
   }
 
-  if (tx.isLoan === false || tx.is_loan === false) return false;
-  if (tx.isLoan === true || tx.is_loan === true) return true;
-
   if (hasExplicitLoanKeyword) {
     return true;
   }
+
+  if (tx.isLoan === false || tx.is_loan === false) return false;
+  if (tx.isLoan === true || tx.is_loan === true) return true;
 
   const ps = String(tx.paymentStatus || tx.payment_status || '').toLowerCase();
   if (ps === 'partial' || ps.includes('partial')) return true;
@@ -245,11 +245,20 @@ export function computeLoanMeta(tx: Partial<POSTransaction> & Record<string, any
   const totalPaid = Math.min(total, initialDeposit + repaymentsSum);
   const calculatedRemBal = Math.max(0, total - totalPaid);
 
+  const isExplicitlyPaid =
+    tx.loanStatus === 'paid' ||
+    tx.loan_status === 'paid' ||
+    tx.paymentStatus === 'Paid' ||
+    tx.payment_status === 'Paid';
+
   let remainingBalance = calculatedRemBal;
   if (repaymentsSum === 0 && initialDeposit === 0) {
     const rawBal = tx.loanBalance ?? tx.loan_balance ?? tx.outstandingBalance ?? tx.outstanding_balance;
     if (rawBal !== undefined && rawBal !== null) {
-      remainingBalance = Number(rawBal);
+      const numRawBal = Number(rawBal);
+      if (numRawBal > 0 || isExplicitlyPaid || total <= 0) {
+        remainingBalance = Math.max(0, numRawBal);
+      }
     }
   }
 
@@ -292,6 +301,8 @@ export interface CustomerDebitSummary {
   otherOutstandingDebit: number;
   unpaidCount: number;
   overdueCount: number;
+  otherUnpaidCount: number;
+  otherOverdueCount: number;
 }
 
 /**
@@ -331,7 +342,16 @@ export function computeCustomerOutstandingDebit(params: {
     const s2 = d2.slice(-8);
     return s1.length === 8 && s1 === s2;
   };
-  const cleanEmail = String(email || '').trim().toLowerCase();
+  const ignoredEmails = new Set([
+    'customer@example.com',
+    'walkin@example.com',
+    'none@example.com',
+    'na@example.com',
+    'n/a',
+    '',
+  ]);
+  const rawEmailLower = String(email || '').trim().toLowerCase();
+  const cleanEmail = ignoredEmails.has(rawEmailLower) ? '' : rawEmailLower;
   const cleanId = String(customerId || '').trim();
   const cleanName = String(name || '').trim().toLowerCase();
   const ignoredNames = new Set(['walk-in customer', 'walk-in', 'counter customer', 'valued customer', 'customer', '']);
@@ -358,6 +378,8 @@ export function computeCustomerOutstandingDebit(params: {
       otherOutstandingDebit: 0,
       unpaidCount: 0,
       overdueCount: 0,
+      otherUnpaidCount: 0,
+      otherOverdueCount: 0,
     };
   }
 
@@ -365,7 +387,8 @@ export function computeCustomerOutstandingDebit(params: {
     (profiles || []).find((p) => {
       if (!p) return false;
       const pId = String(p.id || '').trim();
-      const pEmail = String(p.email || '').trim().toLowerCase();
+      const rawPEmail = String(p.email || '').trim().toLowerCase();
+      const pEmail = ignoredEmails.has(rawPEmail) ? '' : rawPEmail;
       const pPhone = p.phone || p.phone_number || '';
       const pName = p.fullName || p.full_name || p.displayName || p.name || '';
       return Boolean(
@@ -380,17 +403,20 @@ export function computeCustomerOutstandingDebit(params: {
 
   // Build expanded customer matchers using matchedProfile details too if available
   const matchIds = new Set<string>([cleanId, String(matchedProfile?.id || '').trim()].filter(Boolean));
-  const matchEmails = new Set<string>([cleanEmail, String(matchedProfile?.email || '').trim().toLowerCase()].filter(Boolean));
+  const rawMatchedEmail = String(matchedProfile?.email || '').trim().toLowerCase();
+  const matchedProfileEmail = ignoredEmails.has(rawMatchedEmail) ? '' : rawMatchedEmail;
+  const matchEmails = new Set<string>([cleanEmail, matchedProfileEmail].filter(Boolean));
   const matchPhones = [phone, matchedProfile?.phone, matchedProfile?.phone_number].filter((v) => getDigits(v).length >= 6);
   const matchNames = new Set<string>(
-    [cleanName, String(matchedProfile?.fullName || matchedProfile?.full_name || matchedProfile?.displayName || '').trim().toLowerCase()]
+    [cleanName, String(matchedProfile?.fullName || matchedProfile?.full_name || matchedProfile?.displayName || matchedProfile?.name || '').trim().toLowerCase()]
       .filter((n) => n.length >= 3 && !ignoredNames.has(n))
   );
 
   const recordMatchesCustomer = (rec: any): boolean => {
     if (!rec) return false;
     const rId = String(rec.customerId || rec.customer_id || rec.userId || rec.user_id || '').trim();
-    const rEmail = String(rec.customerEmail || rec.customer_email || '').trim().toLowerCase();
+    const rawREmail = String(rec.customerEmail || rec.customer_email || '').trim().toLowerCase();
+    const rEmail = ignoredEmails.has(rawREmail) ? '' : rawREmail;
     const rPhone = rec.customerPhone || rec.customer_phone || rec.phone || '';
     const rName = getLoanCustomerName(rec).trim().toLowerCase();
 
@@ -405,6 +431,8 @@ export function computeCustomerOutstandingDebit(params: {
   let otherOutstandingDebit = 0;
   let unpaidCount = 0;
   let overdueCount = 0;
+  let otherUnpaidCount = 0;
+  let otherOverdueCount = 0;
   const linkedOrderIdsFromPos = new Set<string>();
 
   (posTransactions || []).forEach((tx) => {
@@ -417,11 +445,17 @@ export function computeCustomerOutstandingDebit(params: {
     const meta = computeLoanMeta(tx);
     if (meta.remainingBalance > 0) {
       totalOutstandingDebit += meta.remainingBalance;
-      if (!excludeRecordId || (tx.id !== excludeRecordId && tx.orderReference !== excludeRecordId && tx.order_reference !== excludeRecordId)) {
-        otherOutstandingDebit += meta.remainingBalance;
-      }
       unpaidCount += 1;
       if (meta.isOverdue) overdueCount += 1;
+      const isExcluded = Boolean(
+        excludeRecordId &&
+        (tx.id === excludeRecordId || tx.orderReference === excludeRecordId || tx.order_reference === excludeRecordId)
+      );
+      if (!isExcluded) {
+        otherOutstandingDebit += meta.remainingBalance;
+        otherUnpaidCount += 1;
+        if (meta.isOverdue) otherOverdueCount += 1;
+      }
       const ref = String(tx.orderReference || tx.order_reference || '').trim();
       if (ref) linkedOrderIdsFromPos.add(ref);
     }
@@ -438,11 +472,14 @@ export function computeCustomerOutstandingDebit(params: {
     const meta = computeLoanMeta(ord);
     if (meta.remainingBalance > 0) {
       totalOutstandingDebit += meta.remainingBalance;
-      if (!excludeRecordId || ord.id !== excludeRecordId) {
-        otherOutstandingDebit += meta.remainingBalance;
-      }
       unpaidCount += 1;
       if (meta.isOverdue) overdueCount += 1;
+      const isExcluded = Boolean(excludeRecordId && ord.id === excludeRecordId);
+      if (!isExcluded) {
+        otherOutstandingDebit += meta.remainingBalance;
+        otherUnpaidCount += 1;
+        if (meta.isOverdue) otherOverdueCount += 1;
+      }
     }
   });
 
@@ -453,6 +490,8 @@ export function computeCustomerOutstandingDebit(params: {
     otherOutstandingDebit,
     unpaidCount,
     overdueCount,
+    otherUnpaidCount,
+    otherOverdueCount,
   };
 }
 

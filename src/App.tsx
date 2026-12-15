@@ -906,14 +906,11 @@ export default function App() {
 
   const updateCustomerProfile = async (profileData: UserProfile) => {
     try {
-      updateSupabaseProfile(profileData);
-      await fetch(`/api/data/profiles/${profileData.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(profileData)
-      });
-    } catch (err) {
+      const res = await updateSupabaseProfile(profileData);
+      return res;
+    } catch (err: any) {
       console.error('Error updating customer profile:', err);
+      return { success: false, error: err?.message || 'Failed to save customer profile' };
     }
   };
 

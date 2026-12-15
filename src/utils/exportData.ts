@@ -82,7 +82,8 @@ export function exportSalesToCSV(transactions: POSTransaction[]) {
 
   const rows = transactions.map((t) => {
     const itemsSummary = (t.items || [])
-      .map(i => `${i.quantity}x ${i.product.name} (@ ${i.product.price})`)
+      .filter(Boolean)
+      .map(i => `${i.quantity}x ${i?.product?.name || (i as any)?.productName || (i as any)?.name || 'Item'} (@ ${i.price ?? i?.product?.price ?? 0})`)
       .join('; ');
 
     const total = t.totalAmount ?? t.total ?? 0;
@@ -140,7 +141,8 @@ export function exportLoansToCSV(loans: POSTransaction[]) {
     const remaining = Math.max(0, total - totalPaid);
 
     const itemsSummary = (l.items || [])
-      .map(i => `${i.quantity}x ${i.product.name}`)
+      .filter(Boolean)
+      .map(i => `${i.quantity}x ${i?.product?.name || (i as any)?.productName || (i as any)?.name || 'Item'}`)
       .join('; ');
 
     return [
@@ -191,15 +193,17 @@ export function exportTaxJournalToCSV(transactions: POSTransaction[], vatRatePer
   const rows = transactions.map((t) => {
     const total = Number(t.totalAmount ?? t.total ?? 0);
     const discount = Number(t.discount || 0);
-    const isVat = t.includeVat !== false;
+    const isVat = t.includeVat === true || Number(t.tax || 0) > 0;
     const vatPct = t.vatPercentage ?? vatRatePercentage;
-    const vatAmount = isVat ? Math.round(total * (vatPct / (100 + vatPct))) : 0;
-    const netBase = isVat ? total - vatAmount : total;
+    const vatAmount = isVat
+      ? (t.tax !== undefined && Number(t.tax) >= 0 ? Number(t.tax) : Math.round(total - total / (1 + vatPct / 100)))
+      : 0;
+    const netBase = isVat ? Math.max(0, total - vatAmount) : total;
 
     const allSerials: string[] = [];
-    (t.items || []).forEach(item => {
+    (t.items || []).filter(Boolean).forEach(item => {
       if (item.serialNumbers && item.serialNumbers.length > 0) {
-        allSerials.push(`${item.product.name}: [${item.serialNumbers.join(', ')}]`);
+        allSerials.push(`${item?.product?.name || (item as any)?.productName || (item as any)?.name || 'Item'}: [${item.serialNumbers.join(', ')}]`);
       }
     });
 

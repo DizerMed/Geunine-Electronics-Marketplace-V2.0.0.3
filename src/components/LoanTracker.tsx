@@ -747,7 +747,7 @@ export const LoanTracker: React.FC<LoanTrackerProps> = ({
 
     const storeName = storeSettings?.storeName || 'Genuine Electronics';
     const storeTel = storeSettings?.phone || '+255 768 929 203';
-    const itemsList = (tx.items || []).map(i => i.product.name).join(', ');
+    const itemsList = (tx.items || []).filter(Boolean).map(i => i?.product?.name || (i as any)?.productName || (i as any)?.name || 'Item').join(', ');
     const dueDateVal = getLoanDueDate(tx) || meta.dueDate;
 
     const message = `Habari ${getLoanCustomerName(tx)}, tunakusalimu kutoka ${storeName}.\n\nTunakukumbusha kuhusu salio la ununuzi wa bidhaa (${itemsList}) kwa mkopo:\n• Salio Lililobaki: ${formatTZS(meta.remainingBalance)}\n• Tarehe ya Mwisho wa Malipo (Payment Deadline): ${dueDateVal || 'Hivi Karibuni'}\n\nTafadhali unaweza kulipia kupitia M-Pesa / Mixx By Yas / Airtel Money au kufika dukani kwetu.\nKwa maswali piga: ${storeTel}.\nAsante sana!`;
@@ -782,7 +782,7 @@ export const LoanTracker: React.FC<LoanTrackerProps> = ({
 
     const rows = allLoanTransactions.map(tx => {
       const meta = getLoanMeta(tx);
-      const itemsStr = (tx.items || []).map(i => `${i.quantity}x ${i.product.name}`).join('; ');
+      const itemsStr = (tx.items || []).filter(Boolean).map(i => `${i.quantity}x ${i?.product?.name || (i as any)?.productName || (i as any)?.name || 'Item'}`).join('; ');
       return [
         `"${tx.id}"`,
         `"${tx.createdAt}"`,
@@ -1296,7 +1296,7 @@ export const LoanTracker: React.FC<LoanTrackerProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filteredLoans.map(tx => {
             const meta = getLoanMeta(tx);
-            const itemsCount = (tx.items || []).reduce((s, i) => s + (i.quantity || 1), 0);
+            const itemsCount = (tx.items || []).filter(Boolean).reduce((s, i) => s + (i?.quantity || 1), 0);
             const hasRepayments = (tx.loanRepayments || []).length > 0;
 
             // Days remaining calculation
@@ -1433,12 +1433,12 @@ export const LoanTracker: React.FC<LoanTrackerProps> = ({
                       <span>Receipt: {tx.id.slice(-8)}</span>
                     </div>
                     <div className="space-y-1">
-                      {(tx.items || []).slice(0, 2).map((item, idx) => (
+                      {(tx.items || []).filter(Boolean).slice(0, 2).map((item, idx) => (
                         <div key={idx} className="flex justify-between text-[11px] font-semibold">
                           <span className={`truncate max-w-[170px] ${textTitle}`}>
-                            {item.quantity}x {item.product.name}
+                            {item.quantity}x {item?.product?.name || (item as any)?.productName || (item as any)?.name || 'Item'}
                           </span>
-                          <span className={textSub}>{formatTZS(item.product.price * item.quantity)}</span>
+                          <span className={textSub}>{formatTZS((Number(item.price ?? item?.product?.price ?? 0) || 0) * (Number(item.quantity) || 1))}</span>
                         </div>
                       ))}
                       {(tx.items || []).length > 2 && (
@@ -1891,10 +1891,10 @@ export const LoanTracker: React.FC<LoanTrackerProps> = ({
                 <div className="space-y-1.5">
                   <h4 className={`text-xs font-bold uppercase tracking-wider ${textSub}`}>Items Purchased Under This Loan</h4>
                   <div className={`p-3 rounded-2xl border space-y-1.5 ${isDark ? 'bg-slate-800/30 border-slate-700/60' : 'bg-slate-50 border-slate-200'}`}>
-                    {(selectedLoanForDetails.items || []).map((item, idx) => (
+                    {(selectedLoanForDetails.items || []).filter(Boolean).map((item, idx) => (
                       <div key={idx} className="flex justify-between items-center text-xs">
-                        <span className={`font-semibold ${textTitle}`}>{item.quantity}x {item.product.name}</span>
-                        <span className="font-bold">{formatTZS(item.product.price * item.quantity)}</span>
+                        <span className={`font-semibold ${textTitle}`}>{item.quantity}x {item?.product?.name || (item as any)?.productName || (item as any)?.name || 'Item'}</span>
+                        <span className="font-bold">{formatTZS((Number(item.price ?? item?.product?.price ?? 0) || 0) * (Number(item.quantity) || 1))}</span>
                       </div>
                     ))}
                   </div>

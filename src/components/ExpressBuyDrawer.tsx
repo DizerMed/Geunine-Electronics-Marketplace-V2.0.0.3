@@ -117,9 +117,13 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
   
   const unitPrice = Number(product.price || 0);
   const subtotal = unitPrice * quantity;
+  const isProductVat = !product.isLocalOnly && product.isVatInclusive === true;
+  const storeVatPct = Math.min(100, Math.max(0, Number(storeSettings?.vatPercentage ?? 18)));
+  const isVatApplied = isProductVat && storeVatPct > 0;
+  const vatTax = isVatApplied ? Math.round(subtotal * (storeVatPct / 100)) : 0;
   const isDarEsSalaam = (deliveryCity || '').trim().toLowerCase() === 'dar es salaam';
   const shippingFee = isDarEsSalaam ? 0 : Math.round(subtotal * 0.05);
-  const totalAmount = subtotal + shippingFee;
+  const totalAmount = subtotal + vatTax + shippingFee;
 
   const warrantyStatus = calculateWarrantyStatus(new Date().toISOString(), product.warranty);
 
@@ -161,11 +165,7 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
 
     try {
       const customerUserId = user?.id || (user as any)?.uid || undefined;
-      const isProductVat = product.isVatInclusive !== false;
-      const storeVatPct = Number(storeSettings?.vatPercentage ?? 18);
-      const isVatApplied = isProductVat && storeVatPct > 0;
-      const vatTax = isVatApplied ? Math.round(totalAmount * (storeVatPct / (100 + storeVatPct))) : 0;
-      const netSubtotal = isVatApplied && vatTax > 0 ? (totalAmount - vatTax) : totalAmount;
+      const netSubtotal = subtotal;
 
       const newOrderPayload: Omit<Order, 'id' | 'createdAt' | 'trackingNumber'> = {
         userId: customerUserId,
@@ -316,18 +316,20 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                 const defaultStoreVat = Number(storeSettings?.vatPercentage ?? 18);
                 const hasOrderItems = completedOrder.items && completedOrder.items.length > 0;
                 const allItemsExempt = hasOrderItems 
-                  ? completedOrder.items.every(item => item.product?.isVatInclusive === false)
-                  : product.isVatInclusive === false;
+                  ? completedOrder.items.every(item => item.product?.isVatInclusive !== true)
+                  : product.isVatInclusive !== true;
 
-                const isVatApplicable = !allItemsExempt &&
+                const isVatApplicable = (completedOrder.includeVat === true && Number(completedOrder.tax || 0) > 0) || (
+                  !allItemsExempt &&
                   completedOrder.includeVat !== false && 
                   (completedOrder.vatPercentage !== undefined ? Number(completedOrder.vatPercentage) > 0 : defaultStoreVat > 0) &&
-                  (completedOrder.tax !== undefined ? Number(completedOrder.tax) > 0 : true);
+                  (completedOrder.tax !== undefined ? Number(completedOrder.tax) > 0 : true)
+                );
                 const effectiveVatPct = isVatApplicable ? Number(completedOrder.vatPercentage ?? defaultStoreVat) : 0;
-                const vatTax = isVatApplicable && effectiveVatPct > 0
-                  ? (completedOrder.tax !== undefined ? Number(completedOrder.tax) : (totalAmt * (effectiveVatPct / (100 + effectiveVatPct))))
+                const proformaVatTax = isVatApplicable && effectiveVatPct > 0
+                  ? (completedOrder.tax !== undefined ? Number(completedOrder.tax) : Math.round(totalAmt * (effectiveVatPct / (100 + effectiveVatPct))))
                   : 0;
-                const netSubtotal = totalAmt - vatTax;
+                const proformaNetSubtotal = Number(completedOrder.subtotal ?? Math.max(0, totalAmt - proformaVatTax));
                 const proformaNumber = `PRO-${completedOrder.id.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`;
 
                 return (
@@ -433,15 +435,15 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
 
                       {/* Totals */}
                       <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 space-y-1 text-[9.5px]">
-                        {isVatApplicable && vatTax > 0 ? (
+                        {isVatApplicable && proformaVatTax > 0 ? (
                           <>
                             <div className="flex justify-between text-slate-600">
                               <span>NET SUBTOTAL:</span>
-                              <span className="font-semibold text-slate-800">{formatTZS(netSubtotal)}</span>
+                              <span className="font-semibold text-slate-800">{formatTZS(proformaNetSubtotal)}</span>
                             </div>
                             <div className="flex justify-between text-slate-600">
-                              <span>VAT ({effectiveVatPct}% INCL):</span>
-                              <span className="font-semibold text-slate-800">{formatTZS(vatTax)}</span>
+                              <span>VAT (+{effectiveVatPct}%):</span>
+                              <span className="font-semibold text-slate-800">+{formatTZS(proformaVatTax)}</span>
                             </div>
                           </>
                         ) : (
@@ -917,12 +919,10 @@ export const ExpressBuyDrawer: React.FC<ExpressBuyDrawerProps> = ({
                       </span>
                     </div>
 
-                    {product.isVatInclusive !== false && Number(storeSettings?.vatPercentage ?? 18) > 0 && (
-                      <div className="flex justify-between text-slate-400">
-                        <span>VAT ({Number(storeSettings?.vatPercentage ?? 18)}% Included)</span>
-                        <span className="font-bold">
-                          {formatTZS(Math.round(subtotal * (Number(storeSettings?.vatPercentage ?? 18) / (100 + Number(storeSettings?.vatPercentage ?? 18)))))}
-                        </span>
+                    {isVatApplied && vatTax > 0 && (
+                      <div className="flex justify-between text-emerald-500">
+                        <span>VAT (+{storeVatPct}% Added)</span>
+                        <span className="font-bold">+{formatTZS(vatTax)}</span>
                       </div>
                     )}
 

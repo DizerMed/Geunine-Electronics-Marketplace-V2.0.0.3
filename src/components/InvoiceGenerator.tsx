@@ -9,7 +9,7 @@ import {
 import { jsPDF } from 'jspdf';
 import { toCanvas } from 'html-to-image';
 import { QRCodeSVG } from 'qrcode.react';
-import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
+import { groupCartItemsByTaxStatus, isItemSubjectToVat } from '../utils/taxUtils';
 import { buildInvoiceVerificationUrl } from '../services/receiptQrService';
 import { customAlert } from '../utils/dialog';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
@@ -113,7 +113,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
   const [showShareFormatModal, setShowShareFormatModal] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
 
-  const orderItems = useMemo(() => sortItemsByPriceDesc(order.items || []), [order.items]);
+  const orderItems = useMemo(() => sortItemsByPriceDesc((order.items || []).filter(Boolean)), [order.items]);
 
   const customerDebitSummary = useMemo(() => {
     const summary = computeCustomerOutstandingDebit({
@@ -254,10 +254,6 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
   const initialVatChecked = (() => {
     if (defaultIncludeVat !== undefined) return defaultIncludeVat;
-    if (order.items && order.items.length > 0) {
-      const allItemsExempt = order.items.every(item => item.product?.isVatInclusive === false);
-      if (allItemsExempt) return false;
-    }
     if (order.includeVat !== undefined) {
       if (order.includeVat === false) return false;
       if (order.vatPercentage !== undefined && Number(order.vatPercentage) === 0) return false;
@@ -266,13 +262,17 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     }
     if (order.vatPercentage !== undefined && Number(order.vatPercentage) === 0) return false;
     if (order.tax !== undefined && Number(order.tax) === 0) return false;
-    if (storeSettings?.vatPercentage !== undefined && Number(storeSettings.vatPercentage) === 0) return false;
-    if (order.items && order.items.length > 0) {
-      const hasExplicitVatInfo = order.items.some(item => item.product?.isVatInclusive !== undefined);
-      if (hasExplicitVatInfo) {
-        return order.items.some(item => item.product?.isVatInclusive !== false);
-      }
+    if (orderItems.length > 0) {
+      const allOnlineNonVat = orderItems.every(item =>
+        !item?.product?.isLocalOnly &&
+        !(item?.product as any)?.is_local_only &&
+        item?.product?.isVatInclusive === false
+      );
+      if (allOnlineNonVat) return false;
+      const hasExplicitOnlineVat = orderItems.some(item => item?.product?.isVatInclusive === true);
+      if (hasExplicitOnlineVat) return true;
     }
+    if (storeSettings?.vatPercentage !== undefined && Number(storeSettings.vatPercentage) === 0) return false;
     return true;
   })();
 
@@ -383,12 +383,42 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     ? order.extraCosts
     : [];
 
-  const taxAnalysis = groupCartItemsByTaxStatus(order.items || [], {
+  const treatUndefinedAsTaxable = Boolean(
+    includeVat &&
+    activeVatPercentage > 0 &&
+    (order.includeVat === true || Number(order.tax || 0) > 0 || (order.items || []).some(it => it?.product?.isVatInclusive === undefined))
+  );
+
+  const exclusiveTaxAnalysis = groupCartItemsByTaxStatus(order.items || [], {
     vatPercentage: activeVatPercentage,
     includeVat,
     discount: discountAmount,
     extraCosts: orderExtraCosts,
+    treatLocalAsTaxable: includeVat,
+    treatUndefinedAsTaxable,
+    pricingMode: 'exclusive',
   });
+
+  const inclusiveTaxAnalysis = groupCartItemsByTaxStatus(order.items || [], {
+    vatPercentage: activeVatPercentage,
+    includeVat,
+    discount: discountAmount,
+    extraCosts: orderExtraCosts,
+    treatLocalAsTaxable: includeVat,
+    treatUndefinedAsTaxable,
+    pricingMode: 'inclusive',
+  });
+
+  const storedOrderTotal = Number(order.totalAmount ?? order.total_amount ?? 0);
+  const isLegacyInclusiveOrder = Boolean(
+    includeVat &&
+    storedOrderTotal > 0 &&
+    Number(order.tax || 0) > 0 &&
+    Math.abs(inclusiveTaxAnalysis.grandTotal - storedOrderTotal) <= 50 &&
+    Math.abs(exclusiveTaxAnalysis.grandTotal - storedOrderTotal) > 50
+  );
+
+  const taxAnalysis = isLegacyInclusiveOrder ? inclusiveTaxAnalysis : exclusiveTaxAnalysis;
 
   const calculatedTax = taxAnalysis.taxAmount;
   const calculatedSubtotal = taxAnalysis.netSubtotal;
@@ -1346,7 +1376,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
     orderItems.forEach((item, idx) => {
       const price = item.price || item.product?.price || 0;
       const total = price * item.quantity;
-      const vatTag = includeVat && item.product?.isVatInclusive !== false ? ' [VAT]' : '';
+      const vatTag = includeVat && isItemSubjectToVat(item, { treatLocalAsTaxable: includeVat, treatUndefinedAsTaxable }) ? ' [VAT]' : '';
       msg += `${idx + 1}. ${getItemName(item)}${vatTag}\n   Qty: ${item.quantity} x ${formatTZS(price)} = ${formatTZS(total)}\n`;
     });
 
@@ -1663,7 +1693,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               <p>
                 <span className="font-semibold text-slate-600">VAT Status:</span>{' '}
                 <strong className="text-emerald-700">
-                  VAT {activeVatPercentage}% Included
+                  {isLegacyInclusiveOrder ? `VAT ${activeVatPercentage}% Included` : `VAT (+${activeVatPercentage}% Added)`}
                 </strong>
               </p>
             )}
@@ -1840,7 +1870,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 <div className="flex justify-between items-center gap-2">
                   <span className="text-slate-600 font-medium">Tax Status:</span>
                   <span className="font-bold text-slate-900">
-                    VAT {activeVatPercentage}% Included
+                    {isLegacyInclusiveOrder ? `VAT ${activeVatPercentage}% Included` : `VAT (+${activeVatPercentage}% Added)`}
                   </span>
                 </div>
               )}
@@ -1971,9 +2001,9 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                 <span>SKU: {getItemSku(item, idx)}</span>
                 {brand && <span>• Brand: {brand}</span>}
                 {includeVat && activeVatPercentage > 0 && calculatedTax > 0 && (
-                  item.product?.isVatInclusive !== false ? (
+                  isItemSubjectToVat(item, { treatLocalAsTaxable: includeVat, treatUndefinedAsTaxable }) ? (
                     <span className="text-[8px] font-extrabold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1 py-0.2 rounded">
-                      VAT Applicable
+                      {isLegacyInclusiveOrder ? 'VAT Incl.' : `+VAT ${activeVatPercentage}%`}
                     </span>
                   ) : (
                     <span className="text-[8px] font-extrabold text-slate-700 bg-slate-100 border border-slate-300 px-1 py-0.2 rounded">
@@ -2174,7 +2204,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
 
                 {includeVat && activeVatPercentage > 0 && calculatedTax > 0 && (
                   <div className="flex justify-between text-slate-700">
-                    <span className="font-medium">VAT ({activeVatPercentage}% Incl.):</span>
+                    <span className="font-medium">VAT ({isLegacyInclusiveOrder ? `${activeVatPercentage}% Incl.` : `+${activeVatPercentage}% Added`}):</span>
                     <span className="font-bold text-slate-900">{formatTZS(calculatedTax)}</span>
                   </div>
                 )}
@@ -2799,12 +2829,12 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                             {taxAnalysis.isMixed && includeVat && activeVatPercentage > 0 && (
                               <span
                                 className={`inline-block mt-0.5 text-[7.5px] font-extrabold px-1 rounded border ${
-                                  item.product?.isVatInclusive !== false
+                                  isItemSubjectToVat(item, { treatLocalAsTaxable: includeVat, treatUndefinedAsTaxable })
                                     ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
                                     : 'text-slate-700 bg-slate-100 border-slate-300'
                                 }`}
                               >
-                                {item.product?.isVatInclusive !== false ? 'VAT' : 'EXEMPT'}
+                                {isItemSubjectToVat(item, { treatLocalAsTaxable: includeVat, treatUndefinedAsTaxable }) ? 'VAT' : 'EXEMPT'}
                               </span>
                             )}
                           </td>
@@ -2862,7 +2892,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
                       <span className="font-bold text-slate-900 tabular-nums">{formatTZS(calculatedSubtotal)}</span>
                     </div>
                     <div className="flex justify-between text-slate-700">
-                      <span className="font-medium">VAT ({activeVatPercentage}% Incl.):</span>
+                      <span className="font-medium">VAT ({isLegacyInclusiveOrder ? `${activeVatPercentage}% Incl.` : `+${activeVatPercentage}%`}):</span>
                       <span className="font-bold text-slate-900 tabular-nums">{formatTZS(calculatedTax)}</span>
                     </div>
                   </>

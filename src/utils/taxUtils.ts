@@ -36,19 +36,52 @@ export interface TaxClassificationResult<T extends TaxItemLike = TaxItemLike> {
 /**
  * Helper to safely extract unit price of an item
  */
-export function getItemUnitPrice(item: TaxItemLike): number {
+export function getItemUnitPrice(item: TaxItemLike | null | undefined): number {
+  if (!item) return 0;
   if (item.price !== undefined && Number(item.price) >= 0) {
     return Number(item.price);
   }
-  if (item.priceTier === 'wholesale' && item.product.wholesalePrice && item.product.wholesalePrice > 0) {
+  if (item.priceTier === 'wholesale' && item.product?.wholesalePrice && item.product.wholesalePrice > 0) {
     return Number(item.product.wholesalePrice);
   }
-  return Number(item.product.price || 0);
+  return Number(item.product?.price || 0);
+}
+
+export function isLocalOnlyItem(item: TaxItemLike | null | undefined): boolean {
+  if (!item) return false;
+  return Boolean(
+    item.product?.isLocalOnly ||
+    (item.product as any)?.is_local_only ||
+    (item.product as any)?.islocalonly ||
+    (item as any)?.isLocalOnly ||
+    (item as any)?.is_local_only
+  );
+}
+
+/**
+ * Determines whether an item is subject to VAT.
+ * - Offline / Local-only items (isLocalOnly) do not carry a product-level VAT checkbox;
+ *   seller controls VAT during POS sales, so when treatLocalAsTaxable is true they are taxable.
+ * - Online items follow their explicit product setting (`isVatInclusive === true`).
+ */
+export function isItemSubjectToVat(
+  item: TaxItemLike | null | undefined,
+  options: { treatLocalAsTaxable?: boolean; treatUndefinedAsTaxable?: boolean } = {}
+): boolean {
+  if (!item) return false;
+  const { treatLocalAsTaxable = true, treatUndefinedAsTaxable = false } = options;
+  if (isLocalOnlyItem(item)) {
+    return Boolean(treatLocalAsTaxable);
+  }
+  if (item.product?.isVatInclusive === true) return true;
+  if (item.product?.isVatInclusive === false) return false;
+  return Boolean(treatUndefinedAsTaxable);
 }
 
 /**
  * Iterates through cart/order items, groups them by tax status (VAT-taxable vs Non-VAT/Exempt),
- * and computes accurate and transparent subtotals and tax calculations.
+ * and computes accurate subtotals and VAT totals.
+ * By default (`pricingMode: 'exclusive'`), product prices are VAT-exclusive and VAT (e.g. 18%) is added on top.
  */
 export function groupCartItemsByTaxStatus<T extends TaxItemLike>(
   items: T[] = [],
@@ -57,13 +90,19 @@ export function groupCartItemsByTaxStatus<T extends TaxItemLike>(
     includeVat?: boolean;
     discount?: number;
     extraCosts?: { amount: number }[];
+    treatLocalAsTaxable?: boolean;
+    treatUndefinedAsTaxable?: boolean;
+    pricingMode?: 'exclusive' | 'inclusive';
   } = {}
 ): TaxClassificationResult<T> {
   const {
     vatPercentage = 18,
     includeVat = true,
     discount = 0,
-    extraCosts = []
+    extraCosts = [],
+    treatLocalAsTaxable = true,
+    treatUndefinedAsTaxable = false,
+    pricingMode = 'exclusive',
   } = options;
 
   const taxableItems: T[] = [];
@@ -72,19 +111,17 @@ export function groupCartItemsByTaxStatus<T extends TaxItemLike>(
   let taxableGross = 0;
   let exemptGross = 0;
 
-  for (const item of items) {
+  for (const item of items || []) {
+    if (!item) continue;
     const unitPrice = getItemUnitPrice(item);
     const lineGross = unitPrice * (Number(item.quantity) || 1);
-    
-    // Explicitly check product tax status:
-    // If isVatInclusive is explicitly false, it is Non-VAT / Exempt.
-    // Otherwise, standard VAT applies if VAT is enabled.
-    if (item.product?.isVatInclusive === false) {
-      exemptItems.push(item);
-      exemptGross += lineGross;
-    } else {
+
+    if (isItemSubjectToVat(item, { treatLocalAsTaxable, treatUndefinedAsTaxable })) {
       taxableItems.push(item);
       taxableGross += lineGross;
+    } else {
+      exemptItems.push(item);
+      exemptGross += lineGross;
     }
   }
 
@@ -106,20 +143,30 @@ export function groupCartItemsByTaxStatus<T extends TaxItemLike>(
   const effectiveVatRate = Math.max(0, Number(vatPercentage) || 0);
   const isVatEnabled = includeVat && effectiveVatRate > 0 && hasTaxable;
 
-  // Standard Tanzania VAT formula on VAT-inclusive selling prices: Gross * (rate / (100 + rate))
-  const taxAmount = isVatEnabled
-    ? Math.round(taxableDiscountedGross * (effectiveVatRate / (100 + effectiveVatRate)))
-    : 0;
-
-  const taxableNetSubtotal = isVatEnabled && taxAmount > 0
-    ? taxableDiscountedGross - taxAmount
-    : taxableDiscountedGross;
-
+  let taxAmount = 0;
+  let taxableNetSubtotal = taxableDiscountedGross;
   const exemptSubtotal = exemptDiscountedGross;
-  const netSubtotal = taxableNetSubtotal + exemptSubtotal;
-  const totalBeforeExtra = taxableDiscountedGross + exemptDiscountedGross;
+  let totalBeforeExtra = taxableDiscountedGross + exemptDiscountedGross;
 
-  const extraCostsTotal = extraCosts.reduce((sum, cost) => sum + (Number(cost.amount) || 0), 0);
+  if (pricingMode === 'inclusive') {
+    taxAmount = isVatEnabled
+      ? Math.round(taxableDiscountedGross * (effectiveVatRate / (100 + effectiveVatRate)))
+      : 0;
+    taxableNetSubtotal = isVatEnabled && taxAmount > 0
+      ? taxableDiscountedGross - taxAmount
+      : taxableDiscountedGross;
+    totalBeforeExtra = taxableDiscountedGross + exemptDiscountedGross;
+  } else {
+    // Exclusive pricing: product prices do NOT include VAT, so VAT (rate%) is added on top of taxable base.
+    taxAmount = isVatEnabled
+      ? Math.round(taxableDiscountedGross * (effectiveVatRate / 100))
+      : 0;
+    taxableNetSubtotal = taxableDiscountedGross;
+    totalBeforeExtra = taxableDiscountedGross + exemptDiscountedGross + taxAmount;
+  }
+
+  const netSubtotal = taxableNetSubtotal + exemptSubtotal;
+  const extraCostsTotal = extraCosts.reduce((sum, cost) => sum + (Number(cost?.amount) || 0), 0);
   const grandTotal = Math.max(0, totalBeforeExtra + extraCostsTotal);
 
   return {

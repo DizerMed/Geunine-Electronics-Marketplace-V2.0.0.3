@@ -1492,6 +1492,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const pendingPosOrdersCount = useMemo(() => {
     return (orders || []).filter(o => {
+      if (!o) return false;
       const pStat = (o.paymentStatus || o.payment_status || '').toLowerCase();
       const oStat = (o.status || '').toLowerCase();
       return pStat !== 'paid' && oStat !== 'cancelled';
@@ -2604,7 +2605,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
   const [formIsOnOffer, setFormIsOnOffer] = useState<boolean>(false);
 
-  const [formIsVatInclusive, setFormIsVatInclusive] = useState<boolean>(true);
+  const [formIsVatInclusive, setFormIsVatInclusive] = useState<boolean>(false);
 
   const [formOfferEndsAt, setFormOfferEndsAt] = useState<string>('');
 
@@ -3207,6 +3208,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const pendingOnlineOrdersForTransfer = useMemo(() => {
     return (orders || [])
       .filter((o) => {
+        if (!o) return false;
         const pStat = (o.paymentStatus || o.payment_status || '').toLowerCase();
         const oStat = (o.status || '').toLowerCase();
         if (pStat === 'paid' || oStat === 'cancelled' || oStat === 'completed') return false;
@@ -3298,6 +3300,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [posCustomerPhone, setPosCustomerPhone] = useState('');
   const [posCustomerEmail, setPosCustomerEmail] = useState('');
   const [posCustomerTin, setPosCustomerTin] = useState('');
+  const [posCustomerAddress, setPosCustomerAddress] = useState('');
   const [posCustomerId, setPosCustomerId] = useState('');
   const [isPosRegisterCustomerOpen, setIsPosRegisterCustomerOpen] = useState(false);
   const [posRegName, setPosRegName] = useState('');
@@ -3338,6 +3341,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setPosCustomerName(existing.fullName || (existing as any).full_name || '');
       setPosCustomerPhone(existing.phone || cleanPhone);
       setPosCustomerEmail(existing.email || '');
+      setPosCustomerAddress(existing.address || '');
       setIsPosRegisterCustomerOpen(false);
       setPosRegName('');
       setPosRegPhone('');
@@ -3359,18 +3363,26 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     try {
       if (updateCustomerProfile) {
-        await updateCustomerProfile(newProfile);
+        const res = await updateCustomerProfile(newProfile);
+        if (res && res.success === false) {
+          throw new Error(res.error || 'Could not register customer.');
+        }
       } else {
-        await fetch('/api/data/profiles', {
-          method: 'POST',
+        const resp = await fetch(`/api/data/profiles/${encodeURIComponent(newId)}`, {
+          method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(newProfile)
         });
+        if (!resp.ok) {
+          const errJson = await resp.json().catch(() => ({}));
+          throw new Error(errJson.error || 'Could not register customer.');
+        }
       }
       setPosCustomerId(newId);
       setPosCustomerName(newProfile.fullName);
       setPosCustomerPhone(newProfile.phone || '');
       setPosCustomerEmail(newProfile.email || '');
+      setPosCustomerAddress(newProfile.address || posRegAddress.trim() || '');
       setIsPosRegisterCustomerOpen(false);
       setPosRegName('');
       setPosRegPhone('');
@@ -3410,6 +3422,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     customerPhone?: string;
     customerEmail?: string;
     customerTin?: string;
+    customerAddress?: string;
     items: { product: Product; quantity: number; serialNumbers?: string[]; priceTier?: 'retail' | 'wholesale'; price?: number }[];
     discount: number;
     extraCosts?: ExtraCost[];
@@ -3471,7 +3484,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
 
     const configured = (settingsForm.paymentMethods || storeSettings?.paymentMethods || []).filter(
-      (m) => m.isActive
+      (m): m is NonNullable<typeof m> => Boolean(m) && Boolean(m.isActive)
     );
 
     let configuredOrbiMethod: (typeof configured)[number] | undefined;
@@ -3489,10 +3502,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         }
 
         list.push({
-          id: m.id || `${m.type}-${m.provider}`,
-          name: m.provider || m.type,
+          id: m.id || `${m.type || 'method'}-${m.provider || 'custom'}`,
+          name: m.provider || m.type || (m as any).name || 'Payment Method',
           subtitle: m.accountNumber ? `${m.accountName ? m.accountName + ' • ' : ''}${m.accountNumber}` : m.instructions || 'Saved Merchant Account',
-          type: m.type,
+          type: m.type || 'Custom',
           isUpcoming: false,
           isDisabled: false,
         });
@@ -3688,9 +3701,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   // Financial reporting helpers. Online revenue is recognized only for paid, non-cancelled
   // orders. POS transactions are treated as completed sales because the POS completion path
   // creates a receipt only after payment selection/checkout.
-  const isRecognizedOrder = (order: Order) =>
-    String(order.paymentStatus ?? 'Pending').toLowerCase() === 'paid' &&
-    String(order.status ?? '').toLowerCase() !== 'cancelled';
+  const isRecognizedOrder = (order: Order | null | undefined) =>
+    Boolean(order) &&
+    String(order?.paymentStatus ?? 'Pending').toLowerCase() === 'paid' &&
+    String(order?.status ?? '').toLowerCase() !== 'cancelled';
 
   const getTanzaniaDateParts = (value: string | Date | undefined | null) => {
     if (!value) return null;
@@ -3747,19 +3761,19 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     0
   );
 
-  const totalInventoryValue = products
-    .filter((p) => Boolean(p.isLocalOnly || (p as any).is_local_only || (p as any).islocalonly))
+  const totalInventoryValue = (products || [])
+    .filter((p) => Boolean(p) && Boolean(p.isLocalOnly || (p as any).is_local_only || (p as any).islocalonly))
     .reduce((sum, p) => sum + Number(p.price || 0) * Math.max(0, Number(p.stock || 0)), 0);
-  const recognizedOnlineRevenue = orders
+  const recognizedOnlineRevenue = (orders || [])
     .filter(isRecognizedOrder)
-    .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
+    .reduce((sum, o) => sum + Number(o?.totalAmount || 0), 0);
   const recognizedPosRevenue = Math.max(
     0,
-    posTransactions.reduce((sum, t) => sum + Number(t.total ?? (t as any).totalAmount ?? 0), 0) -
+    (posTransactions || []).reduce((sum, t) => sum + (t ? Number(t.total ?? (t as any).totalAmount ?? 0) : 0), 0) -
       totalSalesReturnsDeduction
   );
   const totalRevenue = recognizedOnlineRevenue + recognizedPosRevenue;
-  const lowStockProducts = products.filter((p) => Number(p.stock || 0) <= 0);
+  const lowStockProducts = (products || []).filter((p) => Boolean(p) && Number(p.stock || 0) <= 0);
 
   const salesTrendData = React.useMemo(() => {
     const now = new Date();
@@ -3914,7 +3928,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     setFormIsOnOffer(false);
 
-    setFormIsVatInclusive(true);
+    setFormIsVatInclusive(false);
 
     setFormOfferEndsAt('');
 
@@ -3970,7 +3984,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setFormOriginalPrice(0);
     setFormWholesalePrice(0);
     setFormIsOnOffer(false);
-    setFormIsVatInclusive(true);
+    setFormIsVatInclusive(false);
     setFormOfferEndsAt('');
     setFormOfferTitle('LIMITED TIME OFFER');
     setFormIsLocalOnly(true);
@@ -4003,7 +4017,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setFormOriginalPrice(product.originalPrice || 0);
     setFormWholesalePrice(product.wholesalePrice || 0);
     setFormIsOnOffer(!!product.isOnOffer);
-    setFormIsVatInclusive(product.isVatInclusive !== false);
+    setFormIsVatInclusive(Boolean(product.isLocalOnly) ? false : product.isVatInclusive === true);
     setFormOfferEndsAt(product.offerEndsAt || '');
     setFormOfferTitle(product.offerTitle || 'LIMITED TIME OFFER');
     setFormIsLocalOnly(Boolean(product.isLocalOnly));
@@ -4068,7 +4082,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
     setFormIsOnOffer(!!product.isOnOffer);
 
-    setFormIsVatInclusive(product.isVatInclusive !== false);
+    setFormIsVatInclusive(Boolean(product.isLocalOnly) ? false : product.isVatInclusive === true);
 
     setFormOfferEndsAt(product.offerEndsAt || '');
 
@@ -4336,7 +4350,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
           isGenuineVerified: formIsGenuine,
 
-          isVatInclusive: formIsVatInclusive,
+          isVatInclusive: formIsLocalOnly ? false : formIsVatInclusive,
 
         });
 
@@ -4400,7 +4414,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
           featured: formIsFeatured,
 
-          isVatInclusive: formIsVatInclusive,
+          isVatInclusive: formIsLocalOnly ? false : formIsVatInclusive,
 
         });
 
@@ -4573,6 +4587,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setPosCustomerPhone('');
     setPosCustomerEmail('');
     setPosCustomerTin('');
+    setPosCustomerAddress('');
     setPosCustomerId('');
     setPosTransactionDate('');
     setPosLinkedOrder(null);
@@ -4658,8 +4673,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       customer_id: assignedCustomerId,
       userId: assignedCustomerId,
       user_id: assignedCustomerId,
-      shippingAddress: 'In-Store Counter Pickup',
-      shipping_address: 'In-Store Counter Pickup',
+      shippingAddress: posCustomerAddress.trim() || 'In-Store Counter Pickup',
+      shipping_address: posCustomerAddress.trim() || 'In-Store Counter Pickup',
       items: posCart.map(item => ({
         product: item.product,
         quantity: item.quantity,
@@ -4796,6 +4811,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setPosCustomerPhone(order.customerPhone || order.customer_phone || order.phone || '');
     setPosCustomerEmail(order.customerEmail || order.customer_email || '');
     setPosCustomerTin(order.customerTin || '');
+    setPosCustomerAddress(order.shippingAddress || order.shipping_address || '');
     setPosIncludeVat(order.includeVat === true);
     setPosOrderNotes(order.notes || `Transferred Online Order #${order.id}`);
     setPosTenderedAmount(0);
@@ -5020,6 +5036,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       cashierName: activeCashier,
       customerName: order.customerName || order.customer_name || 'Walk-in Customer',
       customerPhone: order.customerPhone || order.customer_phone || order.phone || '',
+      shippingAddress: order.shippingAddress || order.shipping_address || undefined,
+      customerAddress: order.shippingAddress || order.shipping_address || undefined,
       includeVat: order.includeVat === true,
       vatPercentage: order.includeVat === true ? (order.vatPercentage ?? 18) : 0,
       tenderedAmount: tenderDetails.tenderedAmount,
@@ -5141,6 +5159,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       customerPhone: String(posCustomerPhone || '').trim(),
       customerEmail: String(posCustomerEmail || '').trim(),
       customerTin: String(posCustomerTin || '').trim(),
+      customerAddress: String(posCustomerAddress || '').trim(),
       items: [...posCart],
       discount: posDiscount,
       extraCosts: [...posExtraCosts],
@@ -5187,6 +5206,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setPosCustomerPhone(target.customerPhone || '');
       setPosCustomerEmail(target.customerEmail || '');
       setPosCustomerTin(target.customerTin || '');
+      setPosCustomerAddress(target.customerAddress || '');
       setPosOrderNotes(target.notes || '');
 
       const updated = posParkedOrders.filter(p => p.id !== parkedId);
@@ -5365,34 +5385,39 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const posDiscountClamped = Math.min(Math.max(0, Number(posDiscount) || 0), posMaxAllowedDiscount);
   const posDiscountedGross = Math.max(0, posGrossBeforeAdjustments - posDiscountClamped);
 
-  const posCartVatInclusiveGross = posCart.reduce((sum, item) => {
-    const isItemVat = item.product?.isVatInclusive !== false;
+  const posCartTaxableGross = posCart.reduce((sum, item) => {
+    const isItemVat = Boolean(item.product?.isLocalOnly) || item.product?.isVatInclusive === true;
     return isItemVat ? sum + getPosItemUnitPrice(item) * item.quantity : sum;
   }, 0);
   const linkedOrderScale = (isLinkedOnlineOrder && linkedOrderTotalAmount > 0)
     ? Math.min(1, linkedOrderBalanceDue / linkedOrderTotalAmount)
     : 0;
-  const linkedOrderVatGross = (isLinkedOnlineOrder && Array.isArray(posLinkedOrder?.items))
-    ? posLinkedOrder.items.reduce((sum, it) => {
-        const isItemVat = it.product?.isVatInclusive !== false;
-        return isItemVat ? sum + Number(it.price ?? it.product?.price ?? 0) * Number(it.quantity || 1) : sum;
-      }, 0) * linkedOrderScale
+  const linkedOrderStoredTax = (isLinkedOnlineOrder && posLinkedOrder)
+    ? Math.max(0, Number(posLinkedOrder.tax || 0)) * linkedOrderScale
     : 0;
-  const posVatInclusiveGross = posCartVatInclusiveGross + linkedOrderVatGross;
-  const posDiscountOnVatGross = posGrossBeforeAdjustments > 0 ? (posVatInclusiveGross / posGrossBeforeAdjustments) * posDiscountClamped : 0;
-  const posDiscountedVatGross = Math.max(0, posVatInclusiveGross - posDiscountOnVatGross);
+  const posDiscountOnCartTaxable = posGrossBeforeAdjustments > 0
+    ? (posCartTaxableGross / posGrossBeforeAdjustments) * posDiscountClamped
+    : 0;
+  const posDiscountedCartTaxable = Math.max(0, posCartTaxableGross - posDiscountOnCartTaxable);
 
-  const posTax = (posIncludeVat && posVatInclusiveGross > 0 && posVatPct > 0)
-    ? Math.round(posDiscountedVatGross * (posVatPct / (100 + posVatPct)))
+  const posCartTax = (posIncludeVat && posCartTaxableGross > 0 && posVatPct > 0)
+    ? Math.round(posDiscountedCartTaxable * (posVatPct / 100))
     : 0;
-  const posSubtotal = (posIncludeVat && posTax > 0) ? posDiscountedGross - posTax : posDiscountedGross;
-  const posTotal = Math.max(0, posDiscountedGross + posExtraCostsTotal);
+  const posTax = posCartTax + (posIncludeVat ? Math.round(linkedOrderStoredTax) : 0);
+  const posSubtotal = Math.max(0, posDiscountedGross - (posIncludeVat ? Math.round(linkedOrderStoredTax) : 0));
+  const posTotal = Math.max(0, posDiscountedGross + posCartTax + posExtraCostsTotal);
 
   const handleCommitPosDiscount = (rawDiscount: number, continueToCheckout = false): boolean => {
     const parsedDisc = Math.max(0, Math.round(Number(rawDiscount) || 0));
     setPosDiscountDraft(null);
     if ((posCart.length > 0 || isLinkedOnlineOrder) && parsedDisc > posMaxAllowedDiscount) {
-      const safeTotal = Math.max(0, posGrossBeforeAdjustments - posMaxAllowedDiscount + posExtraCostsTotal);
+      const safeCartTaxableDisc = posGrossBeforeAdjustments > 0
+        ? (posCartTaxableGross / posGrossBeforeAdjustments) * posMaxAllowedDiscount
+        : 0;
+      const safeCartTax = (posIncludeVat && posCartTaxableGross > 0 && posVatPct > 0)
+        ? Math.round(Math.max(0, posCartTaxableGross - safeCartTaxableDisc) * (posVatPct / 100))
+        : 0;
+      const safeTotal = Math.max(0, posGrossBeforeAdjustments - posMaxAllowedDiscount + safeCartTax + posExtraCostsTotal);
       triggerHaptic('warning');
       setPendingSafePricePrompt({
         kind: 'discount',
@@ -5621,6 +5646,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       customerPhone: String(posCustomerPhone || '').trim() || (isOrderLoan ? String(posLoanGuarantorPhone || '').trim() : undefined) || undefined,
       customerEmail: String(posCustomerEmail || '').trim() || undefined,
       customerTin: String(posCustomerTin || '').trim() || undefined,
+      shippingAddress: String(posCustomerAddress || '').trim() || posLinkedOrder?.shippingAddress || posLinkedOrder?.shipping_address || undefined,
+      customerAddress: String(posCustomerAddress || '').trim() || posLinkedOrder?.shippingAddress || posLinkedOrder?.shipping_address || undefined,
       customerId: assignedCustomerId,
       customer_id: assignedCustomerId,
       userId: assignedCustomerId,
@@ -5705,7 +5732,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       if (posLinkedOrder) {
         const currentPaymentCollected = isOrderLoan ? Math.max(0, posLoanDownPayment || 0) : Math.max(0, posTotal);
         const updatedOrderTotal = isLinkedOnlineOrder && linkedOrderPaidAmount > 0
-          ? Math.max(0, linkedOrderTotalAmount + posCartGross + posExtraCostsTotal - posDiscountClamped)
+          ? Math.max(0, linkedOrderTotalAmount + posCartGross + posCartTax + posExtraCostsTotal - posDiscountClamped)
           : Math.max(0, posTotal);
         const totalPaidAcrossOrder = isLinkedOnlineOrder
           ? Math.min(updatedOrderTotal, linkedOrderPaidAmount + currentPaymentCollected)
@@ -11150,10 +11177,16 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     const rawName = typeof posCustomerName === 'string' ? posCustomerName : String(posCustomerName ?? '');
                     const rawEmail = typeof posCustomerEmail === 'string' ? posCustomerEmail : String(posCustomerEmail ?? '');
                     const rawTin = typeof posCustomerTin === 'string' ? posCustomerTin : String(posCustomerTin ?? '');
+                    const rawAddress = typeof posCustomerAddress === 'string' ? posCustomerAddress : String(posCustomerAddress ?? '');
 
                     const cleanPhone = rawPhone.trim().replace(/[^0-9+]/g, '');
                     const cleanName = String(rawName || '').trim().toLowerCase();
                     const ignoredPosEmails = new Set(['customer@example.com', 'walkin@example.com', 'none@example.com', 'na@example.com', 'n/a', '']);
+                    const ignoredAddresses = new Set(['in-store pos', 'in-store counter pickup', 'in-store pickup / walk-in', 'n/a', '']);
+                    const sanitizeAddress = (val: unknown): string => {
+                      const trimmed = typeof val === 'string' ? val.trim() : String(val || '').trim();
+                      return ignoredAddresses.has(trimmed.toLowerCase()) ? '' : trimmed;
+                    };
                     const rawEmailLower = String(rawEmail || '').trim().toLowerCase();
                     const cleanEmail = ignoredPosEmails.has(rawEmailLower) ? '' : rawEmailLower;
 
@@ -11182,9 +11215,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     };
 
                     // Extract unique customer suggestions across Registered Profiles, Online Orders, and POS Transactions
-                    const phoneSuggestions: { phone: string; name: string; email?: string }[] = [];
-                    const nameSuggestions: { name: string; phone?: string; email?: string }[] = [];
-                    const emailSuggestions: { email: string; name?: string; phone?: string }[] = [];
+                    const phoneSuggestions: { phone: string; name: string; email?: string; address?: string }[] = [];
+                    const nameSuggestions: { name: string; phone?: string; email?: string; address?: string }[] = [];
+                    const emailSuggestions: { email: string; name?: string; phone?: string; address?: string }[] = [];
                     const seenPhones = new Set<string>();
                     const seenNames = new Set<string>();
                     const seenEmails = new Set<string>();
@@ -11195,6 +11228,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       name: string;
                       phone: string;
                       email: string;
+                      address: string;
                       isRegistered: boolean;
                       outstandingDebit: number;
                       overdueCount: number;
@@ -11206,10 +11240,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       name: string;
                       phone: string;
                       email: string;
+                      address?: string;
                       isRegistered: boolean;
                     }) => {
                       const cName = String(entry.name || '').trim();
                       const cPhone = String(entry.phone || '').trim();
+                      const cAddress = sanitizeAddress(entry.address);
                       const rawCEmail = String(entry.email || '').trim().toLowerCase();
                       const cEmail = ignoredPosEmails.has(rawCEmail) ? '' : rawCEmail;
                       const cPhoneDigits = getDigits(cPhone);
@@ -11222,7 +11258,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         if (
                           (cEmail && existing.email && existing.email.toLowerCase() === cEmail) ||
                           (cPhone && existing.phone && isPhoneMatch(existing.phone, cPhone)) ||
-                          (!isIgnored && existing.name.toLowerCase() === cName.toLowerCase())
+                          (!isIgnored && String(existing?.name || '').toLowerCase() === cName.toLowerCase())
                         ) {
                           existingKey = k;
                           break;
@@ -11238,6 +11274,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         }
                         if (!existing.phone && cPhone) existing.phone = cPhone;
                         if (!existing.email && cEmail) existing.email = entry.email.trim();
+                        if (!existing.address && cAddress) existing.address = cAddress;
                       } else {
                         const displayName = !isIgnored
                           ? cName
@@ -11249,6 +11286,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           name: displayName,
                           phone: cPhone,
                           email: cEmail ? entry.email.trim() : '',
+                          address: cAddress,
                           isRegistered: entry.isRegistered,
                           outstandingDebit: 0,
                           overdueCount: 0,
@@ -11265,19 +11303,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         : (pEmail ? pEmail.split('@')[0] : '');
                       const rawProfilePhone = p.phone || (p as any).phone_number || '';
                       const pPhone = typeof rawProfilePhone === 'string' ? rawProfilePhone.trim() : String(rawProfilePhone || '').trim();
+                      const pAddress = sanitizeAddress(p.address || (p as any).shippingAddress || (p as any).shipping_address);
                       if (pName && !seenNames.has(String(pName || "").toLowerCase()) && String(pName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(pName || "").toLowerCase());
-                        nameSuggestions.push({ name: pName, phone: pPhone, email: pEmail });
+                        nameSuggestions.push({ name: pName, phone: pPhone, email: pEmail, address: pAddress });
                       }
                       if (pPhone && !seenPhones.has(pPhone)) {
                         seenPhones.add(pPhone);
-                        phoneSuggestions.push({ phone: pPhone, name: pName, email: pEmail });
+                        phoneSuggestions.push({ phone: pPhone, name: pName, email: pEmail, address: pAddress });
                       }
                       if (pEmail && !seenEmails.has(String(pEmail || "").toLowerCase()) && pEmail.includes('@')) {
                         seenEmails.add(String(pEmail || "").toLowerCase());
-                        emailSuggestions.push({ email: pEmail, name: pName, phone: pPhone });
+                        emailSuggestions.push({ email: pEmail, name: pName, phone: pPhone, address: pAddress });
                       }
-                      upsertDirectoryEntry({ id: p.id, name: pName, phone: pPhone, email: pEmail, isRegistered: true });
+                      upsertDirectoryEntry({ id: p.id, name: pName, phone: pPhone, email: pEmail, address: pAddress, isRegistered: true });
                     });
 
                     (orders || []).forEach(o => {
@@ -11286,19 +11325,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       const oPhone = typeof (o.customerPhone || o.customer_phone || o.phone) === 'string' ? String(o.customerPhone || o.customer_phone || o.phone).trim() : '';
                       const oEmailRaw = typeof (o.customerEmail || o.customer_email) === 'string' ? String(o.customerEmail || o.customer_email).trim() : '';
                       const oEmail = ignoredPosEmails.has(oEmailRaw.toLowerCase()) ? '' : oEmailRaw;
+                      const oAddress = sanitizeAddress(o.shippingAddress || o.shipping_address);
                       if (oName && !seenNames.has(String(oName || "").toLowerCase()) && String(oName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(oName || "").toLowerCase());
-                        nameSuggestions.push({ name: oName, phone: oPhone, email: oEmail });
+                        nameSuggestions.push({ name: oName, phone: oPhone, email: oEmail, address: oAddress });
                       }
                       if (oPhone && !seenPhones.has(oPhone)) {
                         seenPhones.add(oPhone);
-                        phoneSuggestions.push({ phone: oPhone, name: oName, email: oEmail });
+                        phoneSuggestions.push({ phone: oPhone, name: oName, email: oEmail, address: oAddress });
                       }
                       if (oEmail && !seenEmails.has(String(oEmail || "").toLowerCase()) && oEmail.includes('@')) {
                         seenEmails.add(String(oEmail || "").toLowerCase());
-                        emailSuggestions.push({ email: oEmail, name: oName, phone: oPhone });
+                        emailSuggestions.push({ email: oEmail, name: oName, phone: oPhone, address: oAddress });
                       }
-                      upsertDirectoryEntry({ id: o.customerId || o.userId, name: oName, phone: oPhone, email: oEmail, isRegistered: false });
+                      upsertDirectoryEntry({ id: o.customerId || o.userId, name: oName, phone: oPhone, email: oEmail, address: oAddress, isRegistered: false });
                     });
 
                     (posTransactions || []).forEach(t => {
@@ -11307,19 +11347,20 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       const tPhone = typeof (t.customerPhone || t.customer_phone) === 'string' ? String(t.customerPhone || t.customer_phone).trim() : '';
                       const tEmailRaw = typeof ((t as any).customerEmail || (t as any).customer_email) === 'string' ? String((t as any).customerEmail || (t as any).customer_email).trim() : '';
                       const tEmail = ignoredPosEmails.has(tEmailRaw.toLowerCase()) ? '' : tEmailRaw;
+                      const tAddress = sanitizeAddress((t as any).shippingAddress || (t as any).shipping_address || (t as any).customerAddress || (t as any).customer_address);
                       if (tName && !seenNames.has(String(tName || "").toLowerCase()) && String(tName || "").toLowerCase() !== 'walk-in customer') {
                         seenNames.add(String(tName || "").toLowerCase());
-                        nameSuggestions.push({ name: tName, phone: tPhone, email: tEmail });
+                        nameSuggestions.push({ name: tName, phone: tPhone, email: tEmail, address: tAddress });
                       }
                       if (tPhone && !seenPhones.has(tPhone)) {
                         seenPhones.add(tPhone);
-                        phoneSuggestions.push({ phone: tPhone, name: tName, email: tEmail });
+                        phoneSuggestions.push({ phone: tPhone, name: tName, email: tEmail, address: tAddress });
                       }
                       if (tEmail && !seenEmails.has(String(tEmail || "").toLowerCase()) && tEmail.includes('@')) {
                         seenEmails.add(String(tEmail || "").toLowerCase());
-                        emailSuggestions.push({ email: tEmail, name: tName, phone: tPhone });
+                        emailSuggestions.push({ email: tEmail, name: tName, phone: tPhone, address: tAddress });
                       }
-                      upsertDirectoryEntry({ id: (t as any).customerId || (t as any).userId, name: tName, phone: tPhone, email: tEmail, isRegistered: false });
+                      upsertDirectoryEntry({ id: (t as any).customerId || (t as any).userId, name: tName, phone: tPhone, email: tEmail, address: tAddress, isRegistered: false });
                     });
 
                     const unifiedCustomerDirectory = Array.from(customerDirMap.values())
@@ -11343,18 +11384,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       })
                       .sort((a, b) => {
                         if (a.isRegistered !== b.isRegistered) return a.isRegistered ? -1 : 1;
-                        return a.name.localeCompare(b.name);
+                        return String(a?.name || '').localeCompare(String(b?.name || ''));
                       });
-
-                    const posResolvedRegisteredProfile = useMemo(() => {
-                      if (posCustomerId) {
-                        return (profiles || []).find(p => p && String(p.id) === String(posCustomerId)) || null;
-                      }
-                      return (profiles || []).find(p => p && (
-                        (cleanPhone && isPhoneMatch(p.phone || (p as any).phone_number, cleanPhone)) ||
-                        (cleanEmail && p.email && String(p.email).toLowerCase() === cleanEmail)
-                      )) || null;
-                    }, [posCustomerId, cleanPhone, cleanEmail, profiles]);
 
                     const activeDebitSummary = computeCustomerOutstandingDebit({
                       customerId: posCustomerId || posResolvedRegisteredProfile?.id,
@@ -11422,9 +11453,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                       ? unifiedCustomerDirectory.filter((c) => {
                           const q = posCustomerPickerSearch.trim().toLowerCase();
                           return (
-                            c.name.toLowerCase().includes(q) ||
-                            c.phone.toLowerCase().includes(q) ||
-                            c.email.toLowerCase().includes(q)
+                            String(c?.name || '').toLowerCase().includes(q) ||
+                            String(c?.phone || '').toLowerCase().includes(q) ||
+                            String(c?.email || '').toLowerCase().includes(q)
                           );
                         })
                       : unifiedCustomerDirectory;
@@ -11522,9 +11553,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                               key={cust.key}
                                               type="button"
                                               onClick={() => {
+                                                setPosCustomerId(cust.isRegistered && cust.id ? cust.id : '');
                                                 setPosCustomerName(cust.name || '');
                                                 setPosCustomerPhone(cust.phone || '');
                                                 setPosCustomerEmail(cust.email || '');
+                                                setPosCustomerAddress(cust.address || '');
                                                 setPosCustomerPickerOpen(false);
                                                 setPosCustomerPickerSearch('');
                                                 triggerHaptic('light');
@@ -11535,7 +11568,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                             >
                                               <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                                  <span className={`font-bold text-xs truncate ${textTitle}`}>{cust.name}</span>
+                                                  <span className={`font-bold text-xs truncate ${textTitle}`}>{cust?.name || 'Customer'}</span>
                                                   {cust.isRegistered && (
                                                     <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-black shrink-0">
                                                       Registered
@@ -11563,10 +11596,12 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             <button
                               type="button"
                               onClick={() => {
+                                setPosCustomerId('');
                                 setPosCustomerName('Walk-in Customer');
                                 setPosCustomerPhone('');
                                 setPosCustomerEmail('');
                                 setPosCustomerTin('');
+                                setPosCustomerAddress('');
                                 setPosCustomerPickerOpen(false);
                               }}
                               className="text-[10px] text-blue-500 hover:underline font-semibold"
@@ -11600,6 +11635,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 if (found) {
                                   if (!posCustomerPhone && found.phone) setPosCustomerPhone(found.phone);
                                   if (!posCustomerEmail && found.email) setPosCustomerEmail(found.email);
+                                  if (!posCustomerAddress && found.address) setPosCustomerAddress(found.address);
                                 }
                               }}
                               onInput={(e: any) => setPosCustomerName(String(e.target?.value ?? ''))}
@@ -11642,8 +11678,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                   const foundSuggestion = phoneSuggestions.find(s => isPhoneMatch(s.phone, val));
                                   const foundName = foundProfile?.fullName || foundSuggestion?.name;
                                   const foundEmail = foundProfile?.email || foundSuggestion?.email;
+                                  const foundAddress = foundProfile?.address || foundSuggestion?.address;
                                   if (foundName) setPosCustomerName(foundName);
                                   if (foundEmail && !posCustomerEmail) setPosCustomerEmail(foundEmail);
+                                  if (foundAddress && !posCustomerAddress) setPosCustomerAddress(foundAddress);
                                 }
                               }}
                               onInput={(e: any) => setPosCustomerPhone(String(e.target?.value ?? ''))}
@@ -11672,6 +11710,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                   const found = emailSuggestions.find(s => (s?.email || '').toLowerCase() === String(val || '').trim().toLowerCase());
                                   if (found?.name) setPosCustomerName(found.name);
                                   if (found?.phone && !posCustomerPhone) setPosCustomerPhone(found.phone);
+                                  if (found?.address && !posCustomerAddress) setPosCustomerAddress(found.address);
                                 }
                               }}
                               onInput={(e: any) => setPosCustomerEmail(String(e.target?.value ?? ''))}
@@ -11693,6 +11732,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               value={rawTin}
                               onChange={(e) => setPosCustomerTin(String(e.target?.value ?? ''))}
                               onInput={(e: any) => setPosCustomerTin(String(e.target?.value ?? ''))}
+                              className={`w-full rounded-xl px-3 py-1.5 text-xs ${inputBg}`}
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label htmlFor="pos-customer-address-input" className="sr-only">Customer Address</label>
+                            <input
+                              id="pos-customer-address-input"
+                              type="text"
+                              name="street-address"
+                              autoComplete="street-address"
+                              inputMode="text"
+                              autoCapitalize="words"
+                              placeholder="Customer Address / Location (e.g. Kariakoo, Dar es Salaam)"
+                              value={rawAddress}
+                              onChange={(e) => setPosCustomerAddress(String(e.target?.value ?? ''))}
+                              onInput={(e: any) => setPosCustomerAddress(String(e.target?.value ?? ''))}
                               className={`w-full rounded-xl px-3 py-1.5 text-xs ${inputBg}`}
                             />
                           </div>
@@ -11781,10 +11837,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-3">
-                              {item.product.image ? (
+                              {item?.product?.image ? (
                                 <img
                                   src={item.product.image}
-                                  alt={item.product.name}
+                                  alt={item.product?.name || 'Product'}
                                   className="w-10 h-10 rounded-xl object-contain p-0.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 shrink-0"
                                 />
                               ) : (
@@ -11795,7 +11851,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <h4 className={`font-bold text-xs truncate ${textTitle}`}>{item.product.name}</h4>
+                                  <h4 className={`font-bold text-xs truncate ${textTitle}`}>{item?.product?.name || 'Product'}</h4>
                                   {isWholesale && (
                                     <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-purple-500/20 text-purple-400 border border-purple-500/30">
                                       Wholesale
@@ -11806,13 +11862,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                       Negotiated
                                     </span>
                                   )}
-                                  {item.product?.isVatInclusive !== false && posVatPct > 0 ? (
+                                  {(Boolean(item.product?.isLocalOnly) || item.product?.isVatInclusive === true) && posVatPct > 0 ? (
                                     <span className={`px-1.5 py-0.5 rounded text-[8.5px] font-extrabold border ${
                                       posIncludeVat
                                         ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
                                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400 border-slate-500/25'
                                     }`}>
-                                      {posIncludeVat ? 'VAT Incl.' : 'VAT Off'}
+                                      {posIncludeVat ? `+VAT ${posVatPct}%` : 'VAT Off'}
                                     </span>
                                   ) : (
                                     <span className="px-1.5 py-0.5 rounded text-[8.5px] font-extrabold bg-slate-500/20 text-slate-500 dark:text-slate-400 border border-slate-500/30">
@@ -11829,8 +11885,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                       triggerHaptic('light');
                                       setActivePriceEditorItem({
                                         productId: item.product.id,
-                                        productName: item.product.name,
-                                        productImage: item.product.image,
+                                        productName: item.product?.name || 'Product',
+                                        productImage: item.product?.image,
                                         quantity: item.quantity,
                                         catalogPrice,
                                         currentPrice: unitPrice,
@@ -11921,7 +11977,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                                 onClick={() => {
                                   setActiveSerialInputItem({
                                     productId: item.product.id,
-                                    productName: item.product.name,
+                                    productName: item.product?.name || 'Product',
                                     quantity: item.quantity,
                                     currentSerials: item.serialNumbers || []
                                   });
@@ -12139,15 +12195,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     )}
                     {(!isLinkedOnlineOrder || posCart.length > 0) && (
                       <div className="flex justify-between">
-                        <span>{isLinkedOnlineOrder ? 'Local POS Stock Items' : 'Subtotal (Gross)'}</span>
+                        <span>{isLinkedOnlineOrder ? 'Local POS Stock Items' : (posIncludeVat && posTax > 0 ? 'Subtotal (Excl. VAT)' : 'Subtotal')}</span>
                         <span className={`font-semibold ${textTitle}`}>{formatTZS(isLinkedOnlineOrder ? posCartGross : posGrossBeforeAdjustments)}</span>
                       </div>
                     )}
 
                     {posIncludeVat && posTax > 0 && (
-                      <div className="flex justify-between text-slate-400 text-[11px]">
-                        <span>{posVatInclusiveGross < posCartGross ? `VAT (${posVatPct}% on Taxable Items)` : `VAT (${posVatPct}% Included)`}</span>
-                        <span className="font-semibold">{formatTZS(posTax)}</span>
+                      <div className="flex justify-between text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold">
+                        <span>{posCartTaxableGross < posCartGross ? `VAT (+${posVatPct}% on Taxable)` : `VAT (+${posVatPct}%)`}</span>
+                        <span className="font-bold">+{formatTZS(posTax)}</span>
                       </div>
                     )}
 
@@ -12201,16 +12257,18 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     {!isSplitPaymentMode ? (
                       <div className="grid grid-cols-3 gap-1.5">
-                        {posAvailablePaymentMethods.map((m) => {
-                          const isOrbi = m.type.toLowerCase().includes('orbi') || m.name.toLowerCase().includes('orbi');
-                          const isSelected = posPaymentMethod === m.name || (posPaymentMethod === m.type && !m.isDisabled);
+                        {posAvailablePaymentMethods.filter(Boolean).map((m) => {
+                          const mType = String(m?.type || '');
+                          const mName = String(m?.name || mType || 'Payment');
+                          const isOrbi = mType.toLowerCase().includes('orbi') || mName.toLowerCase().includes('orbi');
+                          const isSelected = posPaymentMethod === mName || (posPaymentMethod === mType && !m.isDisabled);
                           return (
                             <button
-                              key={m.id}
+                              key={m.id || mName}
                               type="button"
                               disabled={m.isDisabled}
                               onClick={() => {
-                                setPosPaymentMethod(m.name);
+                                setPosPaymentMethod(mName);
                               }}
                               className={`p-2 rounded-xl border text-center transition-all flex items-center justify-center gap-1 ${
                                 m.isDisabled
@@ -12229,7 +12287,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                               }`}
                             >
                               {isOrbi && <Zap className="w-3 h-3 shrink-0" />}
-                              <span className="text-xs truncate">{m.name}</span>
+                              <span className="text-xs truncate">{mName}</span>
                               {isOrbi && (
                                 <span className={`text-[8px] px-1 py-0.2 rounded font-black uppercase ${
                                   m.isDisabled
@@ -12697,7 +12755,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           customerEmail: posCustomerEmail || posLinkedOrder?.customerEmail || '',
                           customerPhone: posCustomerPhone || posLinkedOrder?.customerPhone || posLinkedOrder?.phone || '',
                           phone: posCustomerPhone || posLinkedOrder?.customerPhone || posLinkedOrder?.phone || '',
-                          shippingAddress: posLinkedOrder?.shippingAddress || 'In-Store POS',
+                          shippingAddress: posCustomerAddress.trim() || posLinkedOrder?.shippingAddress || 'In-Store POS',
                           items: proformaItems,
                           totalAmount: posTotal,
                           subtotal: posSubtotal,
@@ -13118,6 +13176,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
             updateOrderStatus={updateOrderStatus}
             
             showAlert={showAlert}
+            onRegisterCustomer={updateCustomerProfile}
             resetCustomerPassword={resetCustomerPassword}
             deleteCustomer={deleteCustomer}
             deleteUser={deleteUser}
@@ -13410,13 +13469,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                       <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center font-bold text-xs uppercase">
 
-                        {cat.name.charAt(0)}
+                        {String(cat?.name || 'C').charAt(0)}
 
                       </div>
 
                     )}
 
-                    <span className={`font-semibold text-sm ${isDark ? 'text-white' : 'text-slate-800'}`}>{cat.name}</span>
+                    <span className={`font-semibold text-sm ${isDark ? 'text-white' : 'text-slate-800'}`}>{cat?.name || 'Category'}</span>
 
                   </div>
 
@@ -14440,11 +14499,11 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                         >
 
-                          {categories.map((cat) => (
+                          {(categories || []).filter(Boolean).map((cat) => (
 
-                            <option key={cat.id} value={cat.name}>
+                            <option key={cat.id} value={cat?.name || ''}>
 
-                              {cat.name}
+                              {cat?.name || 'Category'}
 
                             </option>
 
@@ -14650,7 +14709,9 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
 
 
-                    {/* VAT Configuration Box */}
+                    {/* VAT Configuration Box (Online Catalog Only; Offline Products configure VAT at POS checkout) */}
+
+                    {!formIsLocalOnly && (
 
                     <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
 
@@ -14680,7 +14741,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                             {formIsVatInclusive 
 
-                              ? `Price includes ${settingsForm.vatPercentage ?? 18}% VAT. Tax is itemized transparently.`
+                              ? `When VAT is applied, ${settingsForm.vatPercentage ?? 18}% VAT is added on top of this price.`
 
                               : `Non-VAT / Tax Exempt item. No VAT will be charged on this product.`}
 
@@ -14692,11 +14753,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                       <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-md shrink-0 ${formIsVatInclusive ? 'bg-emerald-600 text-white' : 'bg-slate-500 text-white'}`}>
 
-                        {formIsVatInclusive ? 'VAT Subject' : 'Non-VAT / Exempt'}
+                        {formIsVatInclusive ? 'VAT Taxable' : 'Non-VAT / Exempt'}
 
                       </span>
 
                     </div>
+
+                    )}
 
                     {/* Sales Channel Visibility (Online Storefront + POS vs Offline In-Store POS Only) */}
                     <div className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -14714,7 +14777,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           </span>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400">
                             {formIsLocalOnly
-                              ? 'Hidden from the public online storefront — sellable strictly in-store at the POS terminal.'
+                              ? 'Hidden from the public online storefront — sellable strictly in-store at the POS terminal. Seller applies VAT during POS Sales.'
                               : 'Visible on the public online website and available for counter sales on the POS terminal.'}
                           </p>
                         </div>
@@ -14735,7 +14798,10 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setFormIsLocalOnly(true)}
+                          onClick={() => {
+                            setFormIsLocalOnly(true);
+                            setFormIsVatInclusive(false);
+                          }}
                           className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
                             formIsLocalOnly
                               ? 'bg-amber-600 text-white shadow-xs'
@@ -17181,7 +17247,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                 <div className="w-16 h-16 rounded-2xl bg-emerald-600 text-white font-black text-2xl flex items-center justify-center shadow-xl">
 
-                  {selectedCustomerForCrm.name.substring(0, 2).toUpperCase()}
+                  {(selectedCustomerForCrm.name || 'CU').substring(0, 2).toUpperCase()}
 
                 </div>
 
@@ -17189,7 +17255,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                   <div className="flex items-center gap-2">
 
-                    <h2 className="text-xl font-black">{selectedCustomerForCrm.name}</h2>
+                    <h2 className="text-xl font-black">{selectedCustomerForCrm.name || 'Customer'}</h2>
 
                     <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-white/20 text-white uppercase tracking-wider">
 
@@ -17253,7 +17319,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                   <a
 
-                    href={`https://wa.me/${selectedCustomerForCrm.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${selectedCustomerForCrm.name}, thank you for choosing Genuine Electronics Tanzania. How may we assist you today?`)}`}
+                    href={`https://wa.me/${selectedCustomerForCrm.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hello ${selectedCustomerForCrm.name || 'Customer'}, thank you for choosing Genuine Electronics Tanzania. How may we assist you today?`)}`}
 
                     target="_blank"
 
@@ -17350,7 +17416,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     onClick={async () => {
                       if (!selectedCustomerForCrm) return;
                       const confirmed = await customConfirm(
-                        `Are you sure you want to permanently delete customer profile "${selectedCustomerForCrm.name}" (${selectedCustomerForCrm.email})? This action cannot be undone.`,
+                        `Are you sure you want to permanently delete customer profile "${selectedCustomerForCrm.name || 'Customer'}" (${selectedCustomerForCrm.email})? This action cannot be undone.`,
                         'Delete Customer Profile',
                         'warning',
                         'Delete Profile'
@@ -17600,7 +17666,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                                           src={item.product.image}
 
-                                          alt={item.product.name}
+                                          alt={item.product?.name || 'Product'}
 
                                           className="w-6 h-6 rounded-md object-contain p-0.5 bg-white dark:bg-slate-900 border border-slate-700/60 shrink-0"
 
@@ -17810,7 +17876,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                   <h2 className={`text-base font-black tracking-tight ${textTitle}`}>Reset Customer Password</h2>
 
-                  <p className={`text-[11px] ${textSub}`}>{resetPasswordCustomer.name} ({resetPasswordCustomer.email})</p>
+                  <p className={`text-[11px] ${textSub}`}>{resetPasswordCustomer.name || 'Customer'} ({resetPasswordCustomer.email})</p>
 
                 </div>
 
@@ -17856,7 +17922,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
 
                     <h4 className="font-bold text-xs text-emerald-300">Customer Password Reset Successfully!</h4>
 
-                    <p className="text-[11px] text-slate-400 mt-0.5">The new login password for {resetPasswordCustomer.name} is:</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">The new login password for {resetPasswordCustomer.name || 'Customer'} is:</p>
 
                   </div>
 
@@ -18387,6 +18453,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         customerPhone={posCustomerPhone}
         customerEmail={posCustomerEmail}
         customerTin={posCustomerTin}
+        customerAddress={posCustomerAddress || posLinkedOrder?.shippingAddress || posLinkedOrder?.shipping_address}
+        vatPercentage={posVatPct}
         isLoan={isPosOrderLoan}
         loanDownPayment={posLoanDownPayment}
         loanDueDate={posLoanDueDate}
@@ -19010,7 +19078,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                         : 'bg-white border-slate-200 focus:border-amber-500 text-slate-900'
                     }`}
                   >
-                    {categories.filter(c => c.name !== 'All').map((c) => (
+                    {(categories || []).filter(c => c && c.name && c.name !== 'All').map((c) => (
                       <option key={c.id} value={c.name}>{c.name}</option>
                     ))}
                     <option value="General">General / Accessories</option>
@@ -19138,6 +19206,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           inStock: totalStockNum > 0,
                           minStockAlert: 5,
                           isLocalOnly: true,
+                          isVatInclusive: false,
                           isGenuineVerified: true,
                           rating: 5.0,
                           reviewsCount: 0,
@@ -19168,7 +19237,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                           image: '',
                           stock: 9999,
                           inStock: true,
-                          isLocalOnly: true
+                          isLocalOnly: true,
+                          isVatInclusive: false
                         };
                         setPosCart([{ product: adHocProduct, quantity: sellQty, price: priceNum }, ...posCart]);
                         triggerHaptic('success');

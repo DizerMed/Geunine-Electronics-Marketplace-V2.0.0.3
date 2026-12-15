@@ -2,11 +2,11 @@ import React from 'react';
 import { formatTZS, Order, Product } from '../types';
 import {
   ShoppingCart, CheckCircle, X, CreditCard, User, AlertTriangle,
-  Printer, Banknote, Tag, Sparkles, Calendar, Phone,
+  Printer, Banknote, Tag, Sparkles, Calendar, Phone, MapPin,
   Layers, FileText, ArrowRight, ShieldCheck, Globe
 } from 'lucide-react';
 import { triggerHaptic } from '../utils/haptics';
-import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
+import { groupCartItemsByTaxStatus, isItemSubjectToVat } from '../utils/taxUtils';
 
 interface POSSalePreviewModalProps {
   isOpen: boolean;
@@ -28,6 +28,8 @@ interface POSSalePreviewModalProps {
   customerPhone: string;
   customerEmail?: string;
   customerTin?: string;
+  customerAddress?: string;
+  vatPercentage?: number;
   isLoan: boolean;
   loanDownPayment: number;
   loanDueDate?: string;
@@ -65,6 +67,8 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
   customerPhone,
   customerEmail,
   customerTin,
+  customerAddress,
+  vatPercentage = 18,
   isLoan,
   loanDownPayment,
   loanDueDate,
@@ -83,7 +87,8 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const linkedOrderItems = Array.isArray(linkedOrder?.items) ? linkedOrder.items : [];
+  const linkedOrderItems = Array.isArray(linkedOrder?.items) ? linkedOrder.items.filter(Boolean) : [];
+  const safeCart = Array.isArray(cart) ? cart.filter(Boolean) : [];
   const linkedOrderTotalAmount = Math.max(0, Number(linkedOrder?.totalAmount ?? linkedOrder?.total_amount ?? 0));
   const linkedOrderPaidAmount = Math.max(0, Number(linkedOrder?.paidAmount ?? linkedOrder?.paid_amount ?? 0));
   const linkedOrderBalanceDue = linkedOrder
@@ -99,19 +104,22 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
 
   const combinedTaxItems = [
     ...linkedOrderItems.map((it) => ({
-      product: it.product,
-      quantity: Number(it.quantity || 1),
-      price: Number(it.price ?? it.product?.price ?? 0),
+      product: it?.product,
+      quantity: Number(it?.quantity || 1),
+      price: Number(it?.price ?? it?.product?.price ?? 0),
     })),
-    ...cart,
+    ...safeCart,
   ];
 
+  const activeVatRate = Math.min(100, Math.max(0, Number(vatPercentage ?? 18)));
   const taxAnalysis = groupCartItemsByTaxStatus(combinedTaxItems, {
+    vatPercentage: activeVatRate,
     discount,
     includeVat: tax > 0,
+    treatLocalAsTaxable: tax > 0,
   });
 
-  const grossCartTotal = cart.reduce((sum, item) => sum + getPosItemUnitPrice(item) * item.quantity, 0) + linkedOrderBalanceDue;
+  const grossCartTotal = safeCart.reduce((sum, item) => sum + getPosItemUnitPrice(item) * (Number(item?.quantity) || 1), 0) + linkedOrderBalanceDue;
 
   // Compute actual received / allocated payment
   const activeSplits = splitPayments.filter(p => Number(p.amount) > 0);
@@ -287,6 +295,12 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
                 <div className={`text-xs mt-1 flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                   <Phone className="w-3 h-3 shrink-0" />
                   <span>{customerPhone}</span>
+                </div>
+              )}
+              {customerAddress && (
+                <div className={`text-xs mt-1 flex items-start gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  <MapPin className="w-3 h-3 shrink-0 mt-0.5" />
+                  <span className="break-words">{customerAddress}</span>
                 </div>
               )}
               {customerTin && (
@@ -569,7 +583,7 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
               </div>
               <div className={`rounded-2xl border overflow-hidden ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
                 {cart.map((item, idx) => {
-                  const isVatItem = item.product?.isVatInclusive !== false;
+                  const isVatItem = isItemSubjectToVat(item, { treatLocalAsTaxable: tax > 0 });
                   const unitPrice = getPosItemUnitPrice(item);
                   const lineTotal = unitPrice * item.quantity;
                   return (
@@ -578,14 +592,14 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
                     }`}>
                       <div className="flex flex-col min-w-0 flex-1 pr-3">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold truncate">{item.product.name}</span>
-                          {isVatItem ? (
+                          <span className="font-bold truncate">{item?.product?.name || (item as any)?.productName || (item as any)?.name || 'Product'}</span>
+                          {isVatItem && tax > 0 ? (
                             <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20 shrink-0">
-                              VAT Incl.
+                              +VAT {activeVatRate}%
                             </span>
                           ) : (
                             <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 bg-slate-500/10 px-1.5 py-0.2 rounded border border-slate-500/20 shrink-0">
-                              Non-VAT
+                              {item.product?.isLocalOnly ? 'No VAT' : 'Non-VAT'}
                             </span>
                           )}
                         </div>
@@ -604,30 +618,32 @@ export const POSSalePreviewModal: React.FC<POSSalePreviewModalProps> = ({
           {/* Financial Totals Breakdown */}
           <div className={`p-4 sm:p-5 rounded-2xl border space-y-2.5 ${isDark ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200 bg-slate-100/50'}`}>
             <div className="flex justify-between text-sm">
-              <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Subtotal (Gross)</span>
+              <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                {tax > 0 ? 'Subtotal (Excl. VAT)' : 'Subtotal'}
+              </span>
               <span className="font-bold">{formatTZS(grossCartTotal)}</span>
             </div>
 
             {taxAnalysis.isMixed && tax > 0 ? (
               <>
                 <div className="flex justify-between text-xs text-slate-400">
-                  <span>• Taxable Subtotal (Net)</span>
+                  <span>• Taxable Base (Excl. VAT)</span>
                   <span>{formatTZS(taxAnalysis.taxableNetSubtotal)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-slate-400">
                   <span>• Non-VAT / Exempt Items</span>
                   <span>{formatTZS(taxAnalysis.exemptSubtotal)}</span>
                 </div>
-                <div className="flex justify-between text-xs text-slate-400">
-                  <span>• VAT (18% on Taxable Items)</span>
-                  <span className="font-semibold">{formatTZS(tax)}</span>
+                <div className="flex justify-between text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+                  <span>• VAT (+{activeVatRate}% Added)</span>
+                  <span>+{formatTZS(tax)}</span>
                 </div>
               </>
             ) : (
               tax > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>VAT (Included)</span>
-                  <span className="font-bold">{formatTZS(tax)}</span>
+                <div className="flex justify-between text-sm text-emerald-600 dark:text-emerald-400">
+                  <span>VAT (+{activeVatRate}% Added)</span>
+                  <span className="font-bold">+{formatTZS(tax)}</span>
                 </div>
               )
             )}

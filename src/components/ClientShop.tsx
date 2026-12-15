@@ -1172,13 +1172,13 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
   const isDarEsSalaam = (shippingCity || '').trim().toLowerCase() === 'dar es salaam';
   const shippingFee = isDarEsSalaam ? 0 : Math.round(cartSubtotal * 0.05);
   
-  const vatInclusiveGross = cart.reduce((sum, item) => {
-    const isItemVat = item.product?.isVatInclusive !== false;
+  const vatTaxableGross = cart.reduce((sum, item) => {
+    const isItemVat = !item.product?.isLocalOnly && item.product?.isVatInclusive === true;
     return isItemVat ? sum + calculateDiscountedPrice(item) * item.quantity : sum;
   }, 0);
   
-  const tax = (isVatApplied && vatInclusiveGross > 0) ? Math.round(vatInclusiveGross * (vatPct / (100 + vatPct))) : 0;
-  const cartTotal = cartSubtotal + shippingFee;
+  const tax = (isVatApplied && vatTaxableGross > 0) ? Math.round(vatTaxableGross * (vatPct / 100)) : 0;
+  const cartTotal = cartSubtotal + tax + shippingFee;
 
   const handleCheckoutSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1193,7 +1193,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 
     const customerUserId = user?.id || (user as any)?.uid || (checkoutMode === 'account' ? (user?.id || (user as any)?.uid) : undefined);
 
-    const hasVat = isVatApplied && vatInclusiveGross > 0 && tax > 0;
+    const hasVat = isVatApplied && vatTaxableGross > 0 && tax > 0;
 
     const newOrder = createOrder({
       customerName: shippingName,
@@ -1212,7 +1212,7 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
       includeVat: hasVat,
       vatPercentage: hasVat ? vatPct : 0,
       tax: hasVat ? tax : 0,
-      subtotal: hasVat ? (cartSubtotal - tax) : cartSubtotal,
+      subtotal: cartSubtotal,
     });
 
     setOrderSuccess(newOrder);
@@ -2578,9 +2578,9 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                               <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
                                 <ShieldCheck className="w-3.5 h-3.5" /> Genuine Verified
                               </span>
-                              {item.product?.isVatInclusive !== false && vatPct > 0 ? (
+                              {!item.product?.isLocalOnly && item.product?.isVatInclusive === true && vatPct > 0 ? (
                                 <span className="text-[9px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-1.5 py-0.2 rounded border border-emerald-500/20">
-                                  VAT Incl.
+                                  +VAT {vatPct}%
                                 </span>
                               ) : (
                                 <span className="text-[9px] font-bold text-slate-500 dark:text-slate-400 bg-slate-500/10 px-1.5 py-0.2 rounded border border-slate-500/20">
@@ -2702,9 +2702,9 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                       <span className="font-semibold text-slate-900 dark:text-white break-words">{shippingFee === 0 ? 'FREE' : formatTZS(shippingFee)}</span>
                     </div>
                     {isVatApplied && tax > 0 && (
-                      <div className="flex justify-between gap-2">
-                        <span>{vatInclusiveGross < cartSubtotal ? `VAT (${vatPct}% on Taxable Items)` : `VAT (${vatPct}% Incl.)`}</span>
-                        <span className="font-semibold text-slate-900 dark:text-white break-words">{formatTZS(tax)}</span>
+                      <div className="flex justify-between gap-2 text-emerald-600 dark:text-emerald-400">
+                        <span>{vatTaxableGross < cartSubtotal ? `VAT (+${vatPct}% on Taxable Items)` : `VAT (+${vatPct}%)`}</span>
+                        <span className="font-semibold break-words">+{formatTZS(tax)}</span>
                       </div>
                     )}
                     <div className="flex justify-between gap-2 text-sm sm:text-base font-extrabold text-slate-900 dark:text-white pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -3449,16 +3449,18 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
 
         const totalAmt = orderSuccess.totalAmount;
         const hasOrderItems = orderSuccess.items && orderSuccess.items.length > 0;
-        const allItemsExempt = hasOrderItems && orderSuccess.items.every(item => item.product?.isVatInclusive === false);
-        const isVatApplicable = !allItemsExempt &&
+        const allItemsExempt = hasOrderItems && orderSuccess.items.every(item => item.product?.isVatInclusive !== true);
+        const isVatApplicable = (orderSuccess.includeVat === true && Number(orderSuccess.tax || 0) > 0) || (
+          !allItemsExempt &&
           orderSuccess.includeVat !== false && 
           (orderSuccess.vatPercentage !== undefined ? Number(orderSuccess.vatPercentage) > 0 : vatPct > 0) &&
-          (orderSuccess.tax !== undefined ? Number(orderSuccess.tax) > 0 : true);
+          (orderSuccess.tax !== undefined ? Number(orderSuccess.tax) > 0 : true)
+        );
         const effectiveVatPct = isVatApplicable ? Number(orderSuccess.vatPercentage ?? vatPct) : 0;
         const vatTax = isVatApplicable && effectiveVatPct > 0
-          ? (orderSuccess.tax !== undefined ? Number(orderSuccess.tax) : (totalAmt * (effectiveVatPct / (100 + effectiveVatPct))))
+          ? (orderSuccess.tax !== undefined ? Number(orderSuccess.tax) : Math.round(totalAmt * (effectiveVatPct / (100 + effectiveVatPct))))
           : 0;
-        const netSubtotal = totalAmt - vatTax;
+        const netSubtotal = Number(orderSuccess.subtotal ?? Math.max(0, totalAmt - vatTax));
         const proformaNumber = `PRO-${orderSuccess.id.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}`;
 
         return (
@@ -3597,14 +3599,14 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                       {sortItemsByPriceDesc(orderSuccess.items || []).map((item: any, idx: number) => {
                         const unitPrice = item.price || item.product?.price || 0;
                         const itemTotal = unitPrice * item.quantity;
-                        const isItemVat = item.product?.isVatInclusive !== false;
+                        const isItemVat = !item.product?.isLocalOnly && item.product?.isVatInclusive === true;
                         return (
                           <div key={idx} className="p-1.5 space-y-0.5">
                             <div className="flex items-center justify-between text-[10.5px] text-slate-900 font-semibold leading-tight">
                               <span>{idx + 1}. {item.product?.name || item.name}</span>
                               {isVatApplicable && (
                                 isItemVat ? (
-                                  <span className="text-[8.5px] font-bold text-emerald-800 bg-emerald-100 px-1 py-0.2 rounded">VAT Incl.</span>
+                                  <span className="text-[8.5px] font-bold text-emerald-800 bg-emerald-100 px-1 py-0.2 rounded">+VAT</span>
                                 ) : (
                                   <span className="text-[8.5px] font-bold text-slate-500 bg-slate-100 px-1 py-0.2 rounded">Non-VAT</span>
                                 )
@@ -3629,8 +3631,8 @@ export const ClientShop: React.FC<ClientShopProps> = ({ storeSettings,
                           <span className="font-semibold text-slate-800">{formatTZS(netSubtotal)}</span>
                         </div>
                         <div className="flex justify-between text-slate-600">
-                          <span>VAT ({effectiveVatPct}% INCLUDED):</span>
-                          <span className="font-semibold text-slate-800">{formatTZS(vatTax)}</span>
+                          <span>VAT (+{effectiveVatPct}%):</span>
+                          <span className="font-semibold text-slate-800">+{formatTZS(vatTax)}</span>
                         </div>
                       </>
                     ) : (

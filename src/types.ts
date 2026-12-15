@@ -240,6 +240,8 @@ export interface POSTransaction {
   customerEmail?: string;
   customerTin?: string;
   shippingAddress?: string;
+  customerAddress?: string;
+  customer_address?: string;
   notes?: string;
   orderReference?: string;
   order_reference?: string;
@@ -527,7 +529,9 @@ export interface UserProfile {
   permissions?: (StaffPermission | string)[];
   avatarUrl?: string;
   address?: string;
+  city?: string;
   phone?: string;
+  createdAt?: string;
 }
 
 export interface PaymentMethodSetting {

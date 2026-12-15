@@ -289,10 +289,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           )}
                         </div>
                       </div>
-                      {product.isVatInclusive !== false && vatPercentage > 0 ? (
+                      {!product.isLocalOnly && product.isVatInclusive === true && vatPercentage > 0 ? (
                         <span className="text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold px-3 py-1 rounded-full flex items-center gap-1">
                           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>VAT Included ({vatPercentage}%) • Tax Invoice Provided</span>
+                          <span>Price Excl. {vatPercentage}% VAT • Added at Checkout</span>
                         </span>
                       ) : (
                         <span className="text-xs bg-slate-500/20 text-slate-300 border border-slate-500/30 font-medium px-3 py-1 rounded-full flex items-center gap-1">

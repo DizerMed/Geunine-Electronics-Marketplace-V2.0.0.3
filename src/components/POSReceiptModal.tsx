@@ -7,7 +7,7 @@ import { toCanvas } from 'html-to-image';
 import { QRCodeSVG } from 'qrcode.react';
 import { triggerHaptic } from '../utils/haptics';
 import { getLoanDueDate, isLoanTransaction as checkIsLoanTransaction } from '../utils/loanUtils';
-import { groupCartItemsByTaxStatus } from '../utils/taxUtils';
+import { groupCartItemsByTaxStatus, isItemSubjectToVat } from '../utils/taxUtils';
 import { buildReceiptVerificationUrl } from '../services/receiptQrService';
 import { customAlert, customConfirm } from '../utils/dialog';
 import { buildDocumentBaseName, buildDocumentExportFilename, withTemporaryPrintTitle } from '../utils/docFilename';
@@ -34,6 +34,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
   const [buyerName, setBuyerName] = useState(receipt.customerName || '');
   const [buyerPhone, setBuyerPhone] = useState(receipt.customerPhone || '');
   const [buyerTin, setBuyerTin] = useState(receipt.customerTin || (receipt as any).tin || '');
+  const [buyerAddress, setBuyerAddress] = useState(
+    receipt.shippingAddress || (receipt as any).shipping_address || receipt.customerAddress || (receipt as any).customer_address || ''
+  );
 
   const receiptRef = useRef<HTMLDivElement>(null);
   const shareDropdownRef = useRef<HTMLDivElement>(null);
@@ -77,21 +80,31 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
   const activeCustomerName = buyerName.trim() || receipt.customerName || '';
   const activeCustomerPhone = buyerPhone.trim() || receipt.customerPhone || '';
   const activeCustomerTin = buyerTin.trim() || receipt.customerTin || (receipt as any).tin || '';
+  const activeCustomerAddress =
+    buyerAddress.trim() ||
+    receipt.shippingAddress ||
+    (receipt as any).shipping_address ||
+    receipt.customerAddress ||
+    (receipt as any).customer_address ||
+    '';
 
   const dbVatRate = (storeSettings?.vatPercentage && Number(storeSettings.vatPercentage) > 0)
     ? Number(storeSettings.vatPercentage)
     : 18;
 
-  const hasReceiptItems = receipt.items && receipt.items.length > 0;
-  const allItemsExempt = hasReceiptItems && receipt.items!.every(item => item.product?.isVatInclusive === false);
+  const safeReceiptItems = useMemo(() => (receipt.items || []).filter(Boolean), [receipt.items]);
+  const hasReceiptItems = safeReceiptItems.length > 0;
 
   const isVatApplicable = (() => {
-    if (allItemsExempt) return false;
     if (receipt.includeVat !== undefined) return Boolean(receipt.includeVat);
-    if (receipt.vatPercentage !== undefined) return Number(receipt.vatPercentage) > 0;
     if (receipt.tax !== undefined) return Number(receipt.tax) > 0;
+    if (receipt.vatPercentage !== undefined) return Number(receipt.vatPercentage) > 0;
+    const allOnlineExplicitlyExempt =
+      hasReceiptItems &&
+      safeReceiptItems.every((item) => !isItemSubjectToVat(item, { treatLocalAsTaxable: false }));
+    if (allOnlineExplicitlyExempt) return false;
     if (storeSettings?.vatPercentage !== undefined) return Number(storeSettings.vatPercentage) > 0;
-    return true;
+    return false;
   })();
 
   const effectiveVatRate = (receipt.vatPercentage !== undefined && Number(receipt.vatPercentage) > 0)
@@ -103,19 +116,45 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
   const discount = receipt.discount ?? 0;
 
   const sortedReceiptItems = useMemo(
-    () => sortItemsByPriceDesc(receipt.items || []),
-    [receipt.items]
+    () => sortItemsByPriceDesc(safeReceiptItems),
+    [safeReceiptItems]
   );
 
-  // Item-level tax classification and subtotal grouping
-  const taxAnalysis = groupCartItemsByTaxStatus(sortedReceiptItems, {
+  const safeExtraCosts = useMemo(() => (receipt.extraCosts || []).filter(Boolean), [receipt.extraCosts]);
+  const receiptHasExplicitTax = receipt.tax !== undefined && Number(receipt.tax) > 0;
+  const treatUndefinedAsTaxable = Boolean(isVatApplicable && safeReceiptItems.every(it => it?.product?.isVatInclusive === undefined));
+
+  const exclusiveTaxAnalysis = groupCartItemsByTaxStatus(sortedReceiptItems, {
     vatPercentage: vatPct,
     includeVat: isVatApplicable,
     discount,
-    extraCosts: receipt.extraCosts || [],
+    extraCosts: safeExtraCosts,
+    treatLocalAsTaxable: isVatApplicable,
+    treatUndefinedAsTaxable,
+    pricingMode: 'exclusive',
   });
 
-  const tax = taxAnalysis.taxAmount;
+  const inclusiveTaxAnalysis = groupCartItemsByTaxStatus(sortedReceiptItems, {
+    vatPercentage: vatPct,
+    includeVat: isVatApplicable,
+    discount,
+    extraCosts: safeExtraCosts,
+    treatLocalAsTaxable: isVatApplicable,
+    treatUndefinedAsTaxable,
+    pricingMode: 'inclusive',
+  });
+
+  // Preserve historical VAT-inclusive saved receipts if their stored total matches inclusive math and stored tax differs from exclusive tax
+  const isLegacyInclusiveReceipt = Boolean(
+    isVatApplicable &&
+    receiptHasExplicitTax &&
+    receiptTotal > 0 &&
+    Math.abs(inclusiveTaxAnalysis.grandTotal - receiptTotal) <= 50 &&
+    Math.abs(exclusiveTaxAnalysis.grandTotal - receiptTotal) > 50
+  );
+
+  const taxAnalysis = isLegacyInclusiveReceipt ? inclusiveTaxAnalysis : exclusiveTaxAnalysis;
+  const tax = receipt.tax !== undefined && Number(receipt.tax) >= 0 ? Number(receipt.tax) : taxAnalysis.taxAmount;
   const subtotal = taxAnalysis.netSubtotal;
 
   // Comprehensive Loan / Credit Transaction Detection & Financial Calculations
@@ -186,36 +225,40 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
       ...(cleanOrderRef ? [`KUMBUKUMBU / REF: ${cleanOrderRef}`] : []),
       `MTEJA:           ${activeCustomerName || 'Mteja wa Kawaida'}`,
       activeCustomerPhone ? `SIMU YA MTEJA:   ${activeCustomerPhone}` : '',
+      activeCustomerAddress ? `ANWANI / ENEO:   ${activeCustomerAddress}` : '',
       activeCustomerTin ? `TIN YA MTEJA:    ${activeCustomerTin}` : '',
       receipt.loanNationalId ? `NIDA / KITAMBULISHO: ${receipt.loanNationalId}` : '',
       (showLoanBreakdown && receipt.loanGuarantorName) ? `MDHAMINI: ${receipt.loanGuarantorName} ${receipt.loanGuarantorPhone ? `(${receipt.loanGuarantorPhone})` : ''}` : '',
       `----------------------------------------`,
       `BIDHAA / ITEMS:`,
-      ...sortedReceiptItems.map(item => {
+      ...sortedReceiptItems.filter(Boolean).map(item => {
         const serials = item.serialNumbers && item.serialNumbers.length > 0 ? ` [S/N: ${item.serialNumbers.join(', ')}]` : '';
         const tier = item.priceTier === 'wholesale' ? ' (Wholesale)' : '';
+        const itemTaxable = isItemSubjectToVat(item, { treatLocalAsTaxable: isVatApplicable, treatUndefinedAsTaxable });
         const taxBadge = taxAnalysis.isMixed
-          ? (item.product?.isVatInclusive === false ? ' [NON-VAT]' : ' [VAT]')
+          ? (itemTaxable ? ' [VAT]' : ' [NON-VAT]')
           : '';
-        return `${item.quantity}x ${item.product.name}${taxBadge}${tier}${serials} = ${formatTZS((item.price || item.product.price) * item.quantity)}`;
+        const itemName = item.product?.name || (item as any).productName || (item as any).name || 'Item';
+        const unitPrice = Number(item.price ?? item.product?.price ?? 0) || 0;
+        return `${item.quantity}x ${itemName}${taxBadge}${tier}${serials} = ${formatTZS(unitPrice * (Number(item.quantity) || 1))}`;
       }),
       ...(receipt.extraCosts && receipt.extraCosts.length > 0 ? [
         `----------------------------------------`,
         `GHARAMA ZA ZIADA / EXTRA SERVICES:`,
-        ...receipt.extraCosts.map(c => `• ${c.name}: +${formatTZS(c.amount)}`)
+        ...receipt.extraCosts.filter(Boolean).map(c => `• ${c?.name || 'Extra Service'}: +${formatTZS(c?.amount || 0)}`)
       ] : []),
       `----------------------------------------`,
-      ...(taxAnalysis.isMixed && taxAnalysis.taxAmount > 0 ? [
+      ...(taxAnalysis.isMixed && tax > 0 ? [
         `MCHANGANUO WA KODI / TAX BREAKDOWN:`,
         `JUMLA YA BIDHAA ZENYE VAT (NET): ${formatTZS(taxAnalysis.taxableNetSubtotal)}`,
         `JUMLA YA BIDHAA BILA VAT (EXEMPT): ${formatTZS(taxAnalysis.exemptSubtotal)}`,
-        `KODI YA VAT (${vatPct}%): ${formatTZS(taxAnalysis.taxAmount)}`,
+        `KODI YA VAT (${vatPct}%): +${formatTZS(tax)}`,
         `JUMLA NDOGO (NET SUBTOTAL): ${formatTZS(taxAnalysis.netSubtotal)}`,
       ] : (isVatApplicable && tax > 0 ? [
-        `JUMLA KABLA YA KODI (NET): ${formatTZS(taxAnalysis.taxableNetSubtotal)}`,
-        `KODI YA VAT (${vatPct}% INCL): ${formatTZS(taxAnalysis.taxAmount)}`,
+        `JUMLA KABLA YA KODI (BILA VAT): ${formatTZS(subtotal)}`,
+        `KODI YA VAT (${vatPct}%): +${formatTZS(tax)}`,
       ] : [
-        `JUMLA YA AWALI (SUBTOTAL): ${formatTZS(receiptTotal + discount)}`,
+        `JUMLA YA AWALI (SUBTOTAL): ${formatTZS(Math.max(0, receiptTotal - safeExtraCosts.reduce((s, c) => s + (Number(c?.amount) || 0), 0) + discount))}`,
       ])),
       discount > 0 ? `PUNGUZO LA BEI (DISCOUNT): -${formatTZS(discount)}` : '',
       `----------------------------------------`,
@@ -759,7 +802,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                     Done
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <div>
                     <label htmlFor="receipt-buyer-name" className="block text-[10px] text-slate-400 font-bold mb-1">Customer / Buyer Name</label>
                     <input
@@ -787,6 +830,20 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                       placeholder="e.g. +255 768 929 203"
                       value={buyerPhone}
                       onChange={(e) => setBuyerPhone(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="receipt-buyer-address" className="block text-[10px] text-slate-400 font-bold mb-1">Customer Address (Optional)</label>
+                    <input
+                      id="receipt-buyer-address"
+                      type="text"
+                      autoComplete="street-address"
+                      inputMode="text"
+                      name="street-address"
+                      placeholder="e.g. Kariakoo, Dar es Salaam"
+                      value={buyerAddress}
+                      onChange={(e) => setBuyerAddress(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 font-semibold"
                     />
                   </div>
@@ -905,6 +962,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                   </span>
                 </div>
               )}
+              {activeCustomerAddress && (
+                <div className="flex justify-between items-start gap-1">
+                  <span className="font-black shrink-0">{isSwahili ? 'ANWANI / ENEO:' : isBilingual ? 'ANWANI / ADDRESS:' : 'ADDRESS:'}</span>
+                  <span className="font-black text-right break-words max-w-[200px]">
+                    {activeCustomerAddress}
+                  </span>
+                </div>
+              )}
               {activeCustomerTin && (
                 <div className="flex justify-between items-start gap-1">
                   <span className="font-black shrink-0">{isSwahili ? 'TIN YA MTEJA:' : isBilingual ? 'TIN YA MTEJA / BUYER TIN:' : 'BUYER TIN:'}</span>
@@ -937,12 +1002,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                 <span>{isSwahili ? 'MAELEZO YA BIDHAA' : isBilingual ? 'BIDHAA / ITEM' : 'ITEM DESCRIPTION'}</span>
                 <span>{isSwahili ? 'KIASI (TZS)' : isBilingual ? 'KIASI / AMOUNT' : 'AMOUNT (TZS)'}</span>
               </div>
-              {sortedReceiptItems.map((item, idx) => {
-                const isItemVat = item.product?.isVatInclusive !== false;
+              {sortedReceiptItems.filter(Boolean).map((item, idx) => {
+                const isItemVat = isItemSubjectToVat(item, { treatLocalAsTaxable: isVatApplicable, treatUndefinedAsTaxable });
+                const itemName = item.product?.name || (item as any).productName || (item as any).name || 'Item';
+                const unitPrice = Number(item.price ?? item.product?.price ?? 0) || 0;
                 return (
                   <div key={idx} className="space-y-0.5 border-b border-dotted border-black/30 pb-1 last:border-b-0">
                     <div className="text-[11px] text-black font-black leading-snug">
-                      {idx + 1}. {item.product.name}
+                      {idx + 1}. {itemName}
                       {item.priceTier === 'wholesale' && (
                         <span className="ml-1 text-[9px] bg-black text-white px-1 py-0.2 font-black uppercase">WHOLESALE</span>
                       )}
@@ -960,8 +1027,8 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                       </div>
                     )}
                     <div className="flex justify-between text-[10.5px] text-black font-extrabold pl-2">
-                      <span>{item.quantity} x {formatTZS(item.price || item.product.price)}</span>
-                      <span className="font-black">{formatTZS((item.price || item.product.price) * item.quantity)}</span>
+                      <span>{item.quantity} x {formatTZS(unitPrice)}</span>
+                      <span className="font-black">{formatTZS(unitPrice * (Number(item.quantity) || 1))}</span>
                     </div>
                   </div>
                 );
@@ -970,7 +1037,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
 
             {/* Totals & Breakdown */}
             <div className="py-2 border-b-2 border-dashed border-black space-y-1 text-[10.5px] text-black font-bold">
-              {taxAnalysis.isMixed && taxAnalysis.taxAmount > 0 ? (
+              {taxAnalysis.isMixed && tax > 0 ? (
                 <>
                   {/* Two separate subtotal summaries for mixed VAT orders */}
                   <div className="flex justify-between text-black">
@@ -983,7 +1050,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                   </div>
                   <div className="flex justify-between text-black">
                     <span>{isSwahili ? `KODI YA VAT (${vatPct}% KWENYE BIDHAA HUSIKA):` : isBilingual ? `KODI YA VAT (${vatPct}%) / VAT (ON TAXABLE):` : `VAT (${vatPct}% ON TAXABLE):`}</span>
-                    <span className="font-black">{formatTZS(taxAnalysis.taxAmount)}</span>
+                    <span className="font-black">+{formatTZS(tax)}</span>
                   </div>
                   <div className="flex justify-between text-black pt-0.5 border-t border-dotted border-black/50 font-black">
                     <span>{isSwahili ? 'JUMLA YA AWALI BILA KODI (NET):' : isBilingual ? 'JUMLA BILA KODI / TOTAL NET SUBTOTAL:' : 'TOTAL NET SUBTOTAL:'}</span>
@@ -993,18 +1060,18 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
               ) : isVatApplicable && tax > 0 ? (
                 <>
                   <div className="flex justify-between">
-                    <span>{isSwahili ? 'JUMLA KABLA YA KODI (BILA VAT):' : isBilingual ? 'JUMLA BILA KODI / NET SUBTOTAL:' : 'SUBTOTAL (NET):'}</span>
+                    <span>{isSwahili ? 'JUMLA KABLA YA KODI (BILA VAT):' : isBilingual ? 'JUMLA BILA KODI / SUBTOTAL (EXCL. VAT):' : 'SUBTOTAL (EXCL. VAT):'}</span>
                     <span className="font-black">{formatTZS(subtotal)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>{isSwahili ? `KODI YA ONGEZEKO LA THAMANI (VAT ${vatPct}%):` : isBilingual ? `KODI YA VAT (${vatPct}%) / VAT:` : `VAT (${vatPct}% INCL):`}</span>
-                    <span className="font-black">{formatTZS(tax)}</span>
+                    <span>{isSwahili ? `KODI YA ONGEZEKO LA THAMANI (VAT ${vatPct}%):` : isBilingual ? `KODI YA VAT (+${vatPct}%) / VAT:` : `VAT (+${vatPct}%):`}</span>
+                    <span className="font-black">+{formatTZS(tax)}</span>
                   </div>
                 </>
               ) : (
                 <div className="flex justify-between">
                   <span>{isSwahili ? 'JUMLA YA AWALI:' : isBilingual ? 'JUMLA NDOGO / SUBTOTAL:' : 'SUBTOTAL:'}</span>
-                  <span className="font-black">{formatTZS(receiptTotal + discount)}</span>
+                  <span className="font-black">{formatTZS(Math.max(0, receiptTotal - safeExtraCosts.reduce((s, c) => s + (Number(c?.amount) || 0), 0) + discount))}</span>
                 </div>
               )}
 
@@ -1019,12 +1086,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({ receipt, onClo
                 <div className="space-y-0.5 pt-0.5 border-t border-dashed border-black/40">
                   <div className="flex justify-between font-black text-black">
                     <span>{isSwahili ? 'GHARAMA ZA ZIADA:' : isBilingual ? 'GHARAMA ZA ZIADA / EXTRA SERVICES:' : 'EXTRA COSTS & SERVICES:'}</span>
-                    <span>+{formatTZS(receipt.extraCosts.reduce((s, c) => s + (Number(c.amount) || 0), 0))}</span>
+                    <span>+{formatTZS(receipt.extraCosts.filter(Boolean).reduce((s, c) => s + (Number(c?.amount) || 0), 0))}</span>
                   </div>
-                  {receipt.extraCosts.map((cost, cIdx) => (
+                  {receipt.extraCosts.filter(Boolean).map((cost, cIdx) => (
                     <div key={cIdx} className="flex justify-between text-[10px] pl-2 text-black font-semibold">
-                      <span>• {cost.name}:</span>
-                      <span className="font-bold">+{formatTZS(cost.amount)}</span>
+                      <span>• {cost?.name || 'Extra Service'}:</span>
+                      <span className="font-bold">+{formatTZS(cost?.amount || 0)}</span>
                     </div>
                   ))}
                 </div>

@@ -187,14 +187,43 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
 
   // Combine POS transactions and any completed orders (so completed orders shift to Sales History)
   const allTransactions = useMemo(() => {
-    const list: POSTransaction[] = [...(posTransactions || [])];
+    const normalizeTxItem = (i: any) => {
+      if (!i) return null;
+      const fallbackName = i.product?.name || i.productName || i.name || 'Product';
+      const fallbackPrice = Number(i.price ?? i.unitPrice ?? i.product?.price ?? 0) || 0;
+      const safeProduct = i.product
+        ? { ...i.product, name: i.product.name || fallbackName, price: Number(i.product.price ?? fallbackPrice) || 0 }
+        : {
+            id: String(i.productId || i.product_id || ''),
+            name: fallbackName,
+            price: fallbackPrice,
+            image: i.image || i.productImage || '',
+            category: i.category || 'General',
+            brand: i.brand || '',
+            description: '',
+            stock: 0,
+          };
+      return {
+        ...i,
+        product: safeProduct,
+        quantity: Number(i.quantity ?? i.qty ?? 1) || 1,
+        price: fallbackPrice,
+      };
+    };
+
+    const list: POSTransaction[] = (posTransactions || [])
+      .filter((tx): tx is POSTransaction => Boolean(tx))
+      .map((tx) => ({
+        ...tx,
+        items: (tx.items || []).map(normalizeTxItem).filter((it): it is NonNullable<typeof it> => Boolean(it)),
+      }));
     const existingIds = new Set<string>();
     list.forEach(tx => {
       if (tx.id) existingIds.add(tx.id);
       if (tx.receiptNumber) existingIds.add(tx.receiptNumber);
     });
 
-    (orders || []).forEach(o => {
+    (orders || []).filter((o): o is Order => Boolean(o)).forEach(o => {
       const pStat = (o.paymentStatus || o.payment_status || '').toLowerCase();
       const oStat = (o.status || '').toLowerCase();
       const isCompleted = pStat === 'paid' || oStat === 'completed' || oStat === 'delivered';
@@ -202,16 +231,13 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
         existingIds.add(o.id);
         list.push({
           id: o.id,
-          receiptNumber: o.quotationNumber || `ORD-${o.id.slice(-6)}`,
+          receiptNumber: o.quotationNumber || `ORD-${String(o.id || '').slice(-6)}`,
           createdAt: o.createdAt || new Date().toISOString(),
           cashierName: o.cashierName || 'Counter Cashier',
           customerName: o.customerName || o.customer_name || 'Customer',
           customerPhone: o.customerPhone || o.customer_phone || o.phone || '',
-          items: (o.items || []).map(i => ({
-            product: i.product,
-            quantity: i.quantity,
-            price: i.price || i.product?.price || 0
-          })),
+          shippingAddress: o.shippingAddress || o.shipping_address || '',
+          items: (o.items || []).map(normalizeTxItem).filter((it): it is NonNullable<typeof it> => Boolean(it)),
           subtotal: o.subtotal || o.totalAmount || 0,
           tax: o.tax || 0,
           discount: o.discount || 0,
@@ -306,7 +332,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
         (tx.customerName || '').toLowerCase().includes(q) ||
         (tx.paymentMethod || '').toLowerCase().includes(q) ||
         (tx.items || []).some((item) =>
-          (item.product?.name || '').toLowerCase().includes(q)
+          (item?.product?.name || (item as any)?.productName || (item as any)?.name || '').toLowerCase().includes(q)
         );
 
       return matchesSearch && matchesActiveDateFilter(tx.createdAt);
@@ -315,7 +341,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
 
   // Completed sales returns matching current period & search scope
   const completedSalesReturns = useMemo(
-    () => (salesReturns || []).filter(isCompletedSaleReturn),
+    () => (salesReturns || []).filter(Boolean).filter(isCompletedSaleReturn),
     [salesReturns]
   );
 
@@ -328,7 +354,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
       const rcp = String(ret.receiptNumber || ret.receipt_number || '').toLowerCase();
       const cName = String(ret.customerName || ret.customer_name || '').toLowerCase();
       const processedBy = String(ret.processedBy || ret.processed_by || '').toLowerCase();
-      const itemsMatch = (ret.items || []).some((it) => (it.productName || '').toLowerCase().includes(q));
+      const itemsMatch = (ret.items || []).some((it) => (it?.productName || '').toLowerCase().includes(q));
       const linkedTxMatches = basePeriodTransactions.some((tx) => matchSaleReturnToTransaction(ret, tx));
       return rNum.includes(q) || rcp.includes(q) || cName.includes(q) || processedBy.includes(q) || itemsMatch || linkedTxMatches;
     });
@@ -348,7 +374,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
     if (cashCfg) configs.push(cashCfg);
     if (creditCfg) configs.push(creditCfg);
 
-    storeSettings.paymentMethods.filter(m => m.isActive !== false).forEach(m => {
+    storeSettings.paymentMethods.filter((m): m is NonNullable<typeof m> => Boolean(m) && m.isActive !== false).forEach(m => {
       const p = String(m?.provider || '').toLowerCase();
       let colorClass = 'text-blue-500';
       let badgeClass = 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20';
@@ -369,11 +395,12 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
         colorClass = 'text-indigo-500'; badgeClass = 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'; cardBorder = 'border-indigo-500/30 hover:border-indigo-500'; activeRing = 'ring-2 ring-indigo-500 border-indigo-500 bg-indigo-500/5 dark:bg-indigo-950/30'; progressColor = 'bg-indigo-500'; icon = Building2;
       }
 
+      const providerLabel = String(m?.provider || m?.type || (m as any)?.name || 'Payment Method');
       configs.push({
-        key: m.provider,
-        matchTerms: [String(m?.provider || '').toLowerCase(), String(m?.accountName || '').toLowerCase(), String(m?.accountNumber || '').toLowerCase()],
-        label: m.provider,
-        subLabel: `${m.accountName} - ${m.accountNumber}`,
+        key: providerLabel,
+        matchTerms: [providerLabel.toLowerCase(), String(m?.accountName || '').toLowerCase(), String(m?.accountNumber || '').toLowerCase()].filter(Boolean),
+        label: providerLabel,
+        subLabel: `${m?.accountName || ''} ${m?.accountNumber ? `- ${m.accountNumber}` : ''}`.trim() || 'Merchant Account',
         icon,
         colorClass,
         badgeClass,
@@ -545,8 +572,8 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
     });
   }, [basePeriodTransactions, paymentMethodFilter]);
 
-  const totalPOSGrossRevenue = posTransactions.reduce(
-    (sum, tx) => sum + (tx.total ?? tx.totalAmount ?? 0),
+  const totalPOSGrossRevenue = (posTransactions || []).filter(Boolean).reduce(
+    (sum, tx) => sum + (tx?.total ?? tx?.totalAmount ?? 0),
     0
   );
   const totalPOSReturnsAmount = completedSalesReturns.reduce(
@@ -602,7 +629,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
       headers.join(','),
       ...filteredTransactions.map((tx) => {
         const dateStr = tx.createdAt ? new Date(tx.createdAt).toLocaleString() : '';
-        const itemsCount = (tx.items || []).reduce((a, c) => a + c.quantity, 0);
+        const itemsCount = (tx.items || []).reduce((a, c) => a + (Number(c?.quantity) || 0), 0);
         const amount = tx.total ?? tx.totalAmount ?? 0;
         const retInfo = allReturnSummaryMap.byTxId[tx.id];
         const returnedAmt = retInfo?.returnedAmount || 0;
@@ -1153,7 +1180,7 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
                 filteredTransactions.map((tx) => {
                   const isSelected = selectedIds.includes(tx.id);
                   const isLoan = isLoanTransaction(tx);
-                  const itemsCount = (tx.items || []).reduce((a, c) => a + c.quantity, 0);
+                  const itemsCount = (tx.items || []).reduce((a, c) => a + (Number(c?.quantity) || 0), 0);
                   const amount = tx.total ?? tx.totalAmount ?? 0;
                   const retSummary = allReturnSummaryMap.byTxId[tx.id];
                   const returnedAmount = retSummary?.returnedAmount || 0;
@@ -1335,6 +1362,14 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
                   <span className="font-mono">{viewingTx.customerPhone}</span>
                 </div>
               )}
+              {(viewingTx.shippingAddress || viewingTx.customerAddress) && (
+                <div className="flex justify-between gap-4 py-1 border-b border-slate-100 dark:border-slate-800">
+                  <span className="text-slate-400 shrink-0">Address:</span>
+                  <span className="text-right font-medium break-words">
+                    {viewingTx.shippingAddress || viewingTx.customerAddress}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
                 <span className="text-slate-400">Payment Method:</span>
                 <span className="font-bold text-blue-500">{viewingTx.paymentMethod || 'Cash'}</span>
@@ -1346,13 +1381,13 @@ export const POSSalesHistory: React.FC<POSSalesHistoryProps> = ({
                 Purchased Items ({viewingTx.items?.length || 0})
               </h4>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {sortItemsByPriceDesc(viewingTx.items || []).map((item, idx) => (
+                {sortItemsByPriceDesc((viewingTx.items || []).filter(Boolean)).map((item, idx) => (
                   <div
                     key={idx}
                     className="flex items-center justify-between text-xs p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50"
                   >
                     <div className="min-w-0 pr-2">
-                      <p className="font-bold truncate">{item.product?.name || 'Product'}</p>
+                      <p className="font-bold truncate">{item?.product?.name || (item as any)?.productName || (item as any)?.name || 'Product'}</p>
                       <p className="text-[10px] text-slate-400">
                         {item.quantity} x {formatTZS(item.price)}
                       </p>

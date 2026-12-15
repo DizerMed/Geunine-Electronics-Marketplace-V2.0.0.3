@@ -534,9 +534,9 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     )}
                   </div>
                   <div className="text-right">
-                    {product.isVatInclusive !== false && vatPercentage > 0 ? (
+                    {!product.isLocalOnly && product.isVatInclusive === true && vatPercentage > 0 ? (
                       <span className="text-xs bg-emerald-500/20 text-emerald-300 border-none font-bold px-3 py-1 rounded-full block mb-1">
-                        VAT Included ({vatPercentage}%) • Tax Invoice Provided
+                        Price Excl. {vatPercentage}% VAT • Added at Checkout
                       </span>
                     ) : (
                       <span className="text-xs bg-slate-800 text-slate-300 border-none font-medium px-3 py-1 rounded-full block mb-1">

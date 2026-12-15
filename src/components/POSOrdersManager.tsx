@@ -153,6 +153,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
   // Filter and sort orders
   const filteredOrders = useMemo(() => {
     return (orders || []).filter(order => {
+      if (!order) return false;
       // Search term filter
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase().trim();
@@ -161,7 +162,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
         const phoneMatch = (order.customerPhone || order.customer_phone || order.phone || '').toLowerCase().includes(q);
         const tinMatch = (order.customerTin || '').toLowerCase().includes(q);
         const quoMatch = (order.quotationNumber || '').toLowerCase().includes(q);
-        const itemMatch = (order.items || []).some(item => (item.product?.name || '').toLowerCase().includes(q));
+        const itemMatch = (order.items || []).some(item => (item?.product?.name || '').toLowerCase().includes(q));
         if (!idMatch && !nameMatch && !phoneMatch && !tinMatch && !quoMatch && !itemMatch) {
           return false;
         }
@@ -255,6 +256,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
     let completedCount = 0;
 
     (orders || []).forEach(o => {
+      if (!o) return;
       const oStat = (o.status || 'Pending').toLowerCase();
       if (oStat === 'cancelled') return;
 
@@ -429,7 +431,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
     setEditDeliveryNotes(order.deliveryNotes || (order as any).delivery_notes || '');
     setEditCourierName(order.courierName || order.courier || '');
     setEditTrackingNumber(order.trackingNumber || order.tracking_number || '');
-    setEditIncludeVat(order.includeVat !== false && (order.includeVat === true || Number(order.tax || 0) > 0 || Number(order.vatPercentage || 0) > 0));
+    setEditIncludeVat(order.includeVat === true || (order.includeVat !== false && (Number(order.tax || 0) > 0 || Number(order.vatPercentage || 0) > 0)));
   };
 
   // Helper functions for editing items within order
@@ -473,6 +475,9 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
       includeVat: editIncludeVat,
       discount: Math.max(0, Number(editDiscount) || 0),
       extraCosts: editingOrder.extraCosts || [],
+      treatLocalAsTaxable: editIncludeVat,
+      treatUndefinedAsTaxable: editIncludeVat,
+      pricingMode: 'exclusive',
     });
 
     const validDiscount = Math.round(taxResult.taxableDiscount + taxResult.exemptDiscount);
@@ -1123,7 +1128,7 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                               {item.product?.image && (
                                 <img
                                   src={item.product.image}
-                                  alt={item.product.name}
+                                  alt={item.product?.name || 'Product Item'}
                                   className="w-7 h-7 rounded object-contain p-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
                                   referrerPolicy="no-referrer"
                                 />
@@ -1806,6 +1811,9 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                   includeVat: editIncludeVat,
                   discount: Math.max(0, Number(editDiscount) || 0),
                   extraCosts: editingOrder.extraCosts || [],
+                  treatLocalAsTaxable: editIncludeVat,
+                  treatUndefinedAsTaxable: editIncludeVat,
+                  pricingMode: 'exclusive',
                 });
                 const disc = Math.round(taxResult.taxableDiscount + taxResult.exemptDiscount);
                 const tot = taxResult.grandTotal;
@@ -1819,8 +1827,8 @@ export const POSOrdersManager: React.FC<POSOrdersManagerProps> = ({
                     </div>
                     {editIncludeVat && taxResult.taxAmount > 0 && (
                       <div className="flex justify-between text-blue-400">
-                        <span>VAT ({activeVatPct}% Included):</span>
-                        <span className="font-semibold">{formatTZS(taxResult.taxAmount)}</span>
+                        <span>VAT (+{activeVatPct}% Added):</span>
+                        <span className="font-semibold">+{formatTZS(taxResult.taxAmount)}</span>
                       </div>
                     )}
                     {disc > 0 && (

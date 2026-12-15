@@ -57,7 +57,7 @@ export const useLoanAlerts = (orders: Order[], user: any, onTrackLoan: () => voi
           const alertItem = {
             id: `alert-${order.id}`,
             orderId: order.id,
-            productSummary: order.items.map(i => i.product.name).join(', ') || 'Loan',
+            productSummary: (order.items || []).filter(Boolean).map(i => i?.product?.name || (i as any)?.productName || (i as any)?.name || 'Item').join(', ') || 'Loan',
             remainingBalance: (order.loanBalance || order.loan_balance || 0),
             daysRemaining: diffDays,
             dueDate: dueDate

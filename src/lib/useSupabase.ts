@@ -338,6 +338,10 @@ function normalizeClientItem<T>(tableName: string, item: any): T {
     if (clone.change_amount !== undefined && clone.changeAmount === undefined) clone.changeAmount = Number(clone.change_amount);
     if (clone.changeamount !== undefined && clone.changeAmount === undefined) clone.changeAmount = Number(clone.changeamount);
     if (clone.shipping_address !== undefined) clone.shippingAddress = clone.shipping_address;
+    if (clone.shippingaddress !== undefined && clone.shippingAddress === undefined) clone.shippingAddress = clone.shippingaddress;
+    if (clone.customer_address !== undefined && clone.customerAddress === undefined) clone.customerAddress = clone.customer_address;
+    if (clone.customeraddress !== undefined && clone.customerAddress === undefined) clone.customerAddress = clone.customeraddress;
+    if (clone.customerAddress && !clone.shippingAddress) clone.shippingAddress = clone.customerAddress;
     if (clone.total_amount !== undefined) clone.totalAmount = clone.total_amount;
     if (clone.cashier_name !== undefined) clone.cashierName = clone.cashier_name;
     if (clone.cashiername !== undefined && clone.cashierName === undefined) clone.cashierName = clone.cashiername;

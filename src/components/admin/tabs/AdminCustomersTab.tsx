@@ -26,9 +26,11 @@ import {
   Filter,
   Activity,
   UserCheck,
+  UserPlus,
   RefreshCw,
   DollarSign
 } from "lucide-react";
+import { formatTzPhone } from "../../../utils/phoneFormat";
 
 export interface AdminCustomersTabProps {
   profiles?: UserProfile[];
@@ -45,6 +47,7 @@ export interface AdminCustomersTabProps {
   updateOrderStatus?: (orderId: string, status: Order["status"]) => Promise<void> | void;
   onOpenDispatch?: (order: Order) => void;
   deleteCustomerProfile?: (customerId: string) => Promise<void> | void;
+  onRegisterCustomer?: (profile: UserProfile) => Promise<any> | void;
   showAlert?: (title: string, msg: string, type?: any) => void;
   resetCustomerPassword?: (customerId: string, newPassword?: string, email?: string) => Promise<any> | void;
   deleteCustomer?: (customerId: string, email?: string) => Promise<any> | void;
@@ -70,6 +73,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   updateOrderStatus,
   onOpenDispatch,
   deleteCustomerProfile,
+  onRegisterCustomer,
   showAlert,
   resetCustomerPassword,
   deleteCustomer,
@@ -85,6 +89,16 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   const [customerCrmNotes, setCustomerCrmNotes] = useState("");
   const [isSavingCustomerNotes, setIsSavingCustomerNotes] = useState(false);
 
+  // Manual Customer Registration Modal State
+  const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
+  const [regFullName, setRegFullName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regEmail, setRegEmail] = useState("");
+  const [regCity, setRegCity] = useState("");
+  const [regAddress, setRegAddress] = useState("");
+  const [isRegistering, setIsRegistering] = useState(false);
+  const [registerError, setRegisterError] = useState<string | null>(null);
+
   // Compute Aggregated Customers from Profiles and Orders
 
           const map = new Map<string, CustomerProfile & { ordersList: Order[] }>();
@@ -94,22 +108,26 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
           // Ingest profiles
 
           (profiles || []).forEach((p) => {
+            if (!p) return;
 
-            const email = String(p.email || '').toLowerCase().trim() || `user-${p.id}@genuine-electronics.com`;
+            const rawEmail = String(p.email || '').trim();
+            const cleanEmail = rawEmail.toLowerCase();
+            const mapKey = cleanEmail || `profile:${p.id}`;
+            const displayName = p.fullName || p.full_name || p.displayName || (rawEmail ? rawEmail.split('@')[0] : '') || p.phone || 'Customer';
 
-            map.set(email, {
+            map.set(mapKey, {
 
               id: p.id,
 
-              name: p.fullName || p.full_name || p.displayName || email.split('@')[0],
+              name: displayName,
 
-              email: p.email || email,
+              email: rawEmail,
 
-              phone: p.phone || '',
+              phone: p.phone || (p as any).phone_number || '',
 
               address: p.address || '',
 
-              city: '',
+              city: (p as any).city || '',
 
               totalOrders: 0,
 
@@ -135,15 +153,16 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
           // Ingest Orders
 
-          orders.forEach((ord) => {
+          (orders || []).forEach((ord) => {
+            if (!ord) return;
 
             const email = (ord.customerEmail || '').toLowerCase().trim();
 
-            if (!email) return;
-
-
-
-            let cust = map.get(email);
+            let cust = email ? map.get(email) : undefined;
+            if (!cust && ord.customerId) {
+              cust = Array.from(map.values()).find((c) => String(c.id) === String(ord.customerId));
+            }
+            if (!cust && !email) return;
 
             if (!cust) {
 
@@ -183,7 +202,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
 
 
-            const itemsInOrd = (ord.items || []).reduce((sum, item) => sum + (item.quantity || 1), 0);
+            const itemsInOrd = (ord.items || []).reduce((sum, item) => sum + (item?.quantity || 1), 0);
 
             cust.totalOrders += 1;
 
@@ -291,7 +310,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
             }
 
-            return a.name.localeCompare(b.name);
+            return String(a?.name || '').localeCompare(String(b?.name || ''));
 
           });
 
@@ -303,7 +322,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
             const rows = filteredList.map((c) => [
 
-              `"${c.name.replace(/"/g, '""')}"`,
+              `"${String(c?.name || 'Customer').replace(/"/g, '""')}"`,
 
               `"${c.email}"`,
 
@@ -345,6 +364,120 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
 
 
+          const resetRegisterModal = () => {
+            setRegFullName("");
+            setRegPhone("");
+            setRegEmail("");
+            setRegCity("");
+            setRegAddress("");
+            setRegisterError(null);
+          };
+
+          const handleRegisterCustomer = async (e: React.FormEvent) => {
+            e.preventDefault();
+            if (isRegistering) return;
+            setRegisterError(null);
+
+            const trimmedName = regFullName.trim();
+            const trimmedPhone = regPhone.trim();
+            const trimmedEmail = regEmail.trim().toLowerCase();
+            const trimmedCity = regCity.trim();
+            const trimmedAddress = regAddress.trim();
+
+            if (trimmedName.length < 2) {
+              setRegisterError("Please enter the customer's full name (at least 2 characters).");
+              return;
+            }
+            if (/^walk[\s-]*in(\s+customer)?$/i.test(trimmedName)) {
+              setRegisterError("Walk-in placeholder names cannot be registered as permanent customer profiles.");
+              return;
+            }
+
+            const rawDigits = trimmedPhone.replace(/[^0-9]/g, '');
+            if (rawDigits.length < 6) {
+              setRegisterError("Please enter a valid phone number (at least 6 digits).");
+              return;
+            }
+
+            if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+              setRegisterError("Please enter a valid email address or leave email blank.");
+              return;
+            }
+
+            const cleanPhone = formatTzPhone(trimmedPhone);
+            const cleanDigits = cleanPhone.replace(/[^0-9]/g, '');
+
+            const existingProfile = (profiles || []).find((p) => {
+              if (!p) return false;
+              const pEmail = String(p.email || '').trim().toLowerCase();
+              if (trimmedEmail && pEmail && pEmail === trimmedEmail) return true;
+
+              const pDigits = String(p.phone || (p as any).phone_number || '').replace(/[^0-9]/g, '');
+              if (pDigits.length >= 6 && cleanDigits.length >= 6) {
+                if (pDigits === cleanDigits) return true;
+                if (pDigits.length >= 8 && cleanDigits.length >= 8 && pDigits.slice(-8) === cleanDigits.slice(-8)) {
+                  return true;
+                }
+              }
+              return false;
+            });
+
+            if (existingProfile) {
+              const existingName = existingProfile.fullName || existingProfile.full_name || existingProfile.email || existingProfile.phone || 'Existing Customer';
+              setRegisterError(`A customer with this phone or email is already registered ("${existingName}").`);
+              return;
+            }
+
+            const newId = `cust_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+            const nowIso = new Date().toISOString();
+            const newProfile: UserProfile = {
+              id: newId,
+              fullName: trimmedName,
+              full_name: trimmedName,
+              phone: cleanPhone,
+              email: trimmedEmail || '',
+              city: trimmedCity || undefined,
+              address: trimmedAddress || undefined,
+              role: 'customer',
+              createdAt: nowIso,
+            };
+
+            setIsRegistering(true);
+            try {
+              if (onRegisterCustomer) {
+                const res = await onRegisterCustomer(newProfile);
+                if (res && res.success === false) {
+                  throw new Error(res.error || 'Could not save customer profile.');
+                }
+              } else {
+                const response = await fetch(`/api/data/profiles/${encodeURIComponent(newId)}`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(newProfile),
+                });
+                const resJson = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                  throw new Error(resJson.error || resJson.supabaseError || 'Could not save customer profile.');
+                }
+              }
+
+              setIsRegisterModalOpen(false);
+              resetRegisterModal();
+              if (showAlert) {
+                showAlert('Customer Registered', `Customer "${trimmedName}" has been added to Customers CRM.`, 'alert');
+              } else {
+                await customAlert(`Customer "${trimmedName}" has been added to Customers CRM.`, 'Customer Registered', 'success');
+              }
+            } catch (err: any) {
+              console.error('Manual CRM customer registration failed:', err);
+              setRegisterError(err?.message || 'Failed to register customer. Please try again.');
+            } finally {
+              setIsRegistering(false);
+            }
+          };
+
+
+
           return (
 
             <div className="space-y-6 animate-in fade-in duration-300">
@@ -373,7 +506,26 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
 
 
-                <div className="flex items-center gap-3 w-full md:w-auto">
+                <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+
+                  <button
+
+                    type="button"
+
+                    onClick={() => {
+                      resetRegisterModal();
+                      setIsRegisterModalOpen(true);
+                    }}
+
+                    className="px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/20 transition-all"
+
+                  >
+
+                    <UserPlus className="w-4 h-4" />
+
+                    <span>Register Customer</span>
+
+                  </button>
 
                   <button
 
@@ -663,15 +815,19 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
                                 }`}>
 
-                                  {cust.name.substring(0, 2).toUpperCase()}
+                                  {(cust?.name || 'CU').substring(0, 2).toUpperCase()}
 
                                 </div>
 
                                 <div className="min-w-0">
 
-                                  <div className={`font-bold truncate ${textTitle}`} title={cust.name}>{cust.name}</div>
+                                  <div className={`font-bold truncate ${textTitle}`} title={cust?.name || 'Customer'}>{cust?.name || 'Customer'}</div>
 
-                                  <div className="text-[10px] text-slate-500 font-mono truncate" title={cust.email}>{cust.email}</div>
+                                  {cust.email ? (
+                                    <div className="text-[10px] text-slate-500 font-mono truncate" title={cust.email}>{cust.email}</div>
+                                  ) : (
+                                    <div className="text-[10px] text-slate-500 italic truncate">No email on file</div>
+                                  )}
 
                                 </div>
 
@@ -862,8 +1018,9 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                                     type="button"
 
                                     onClick={async () => {
+                                      const contactLabel = cust.email || cust.phone || cust.id;
                                       const confirmed = await customConfirm(
-                                        `Are you sure you want to delete customer account "${cust.name}" (${cust.email})? This action cannot be undone.`,
+                                        `Are you sure you want to delete customer account "${cust.name}" (${contactLabel})? This action cannot be undone.`,
                                         'Delete Customer Account',
                                         'warning',
                                         'Delete Account'
@@ -903,6 +1060,150 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
                 </div>
 
               </div>
+
+              {/* Manual Customer Registration Modal */}
+              <AnimatePresence>
+                {isRegisterModalOpen && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+                  >
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95, y: 12 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.95, y: 12 }}
+                      className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${modalBg}`}
+                    >
+                      <div className={`flex items-center justify-between px-6 py-4 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                        <div className="flex items-center gap-2.5">
+                          <div className="p-2 rounded-xl bg-blue-600/15 text-blue-500">
+                            <UserPlus className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h2 className={`text-base font-black ${textTitle}`}>Register New Customer</h2>
+                            <p className={`text-[11px] ${textSub}`}>Create a verified customer profile for CRM tracking and credit sales.</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isRegistering) {
+                              setIsRegisterModalOpen(false);
+                              resetRegisterModal();
+                            }
+                          }}
+                          className={`p-1.5 rounded-lg transition-colors ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'}`}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <form onSubmit={handleRegisterCustomer} className="p-6 space-y-4">
+                        {registerError && (
+                          <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-medium">
+                            {registerError}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="sm:col-span-2">
+                            <label className={`block text-xs font-bold mb-1.5 ${textTitle}`}>
+                              Full Name <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={regFullName}
+                              onChange={(e) => setRegFullName(e.target.value)}
+                              placeholder="e.g., Juma Mwinyi"
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border ${inputBg}`}
+                            />
+                          </div>
+
+                          <div>
+                            <label className={`block text-xs font-bold mb-1.5 ${textTitle}`}>
+                              Phone Number <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="tel"
+                              required
+                              value={regPhone}
+                              onChange={(e) => setRegPhone(e.target.value)}
+                              placeholder="e.g., 0712 345 678"
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border ${inputBg}`}
+                            />
+                          </div>
+
+                          <div>
+                            <label className={`block text-xs font-bold mb-1.5 ${textTitle}`}>
+                              Email Address <span className={`font-normal ${textSub}`}>(Optional)</span>
+                            </label>
+                            <input
+                              type="email"
+                              value={regEmail}
+                              onChange={(e) => setRegEmail(e.target.value)}
+                              placeholder="customer@example.com"
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border ${inputBg}`}
+                            />
+                          </div>
+
+                          <div>
+                            <label className={`block text-xs font-bold mb-1.5 ${textTitle}`}>
+                              City / Region <span className={`font-normal ${textSub}`}>(Optional)</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={regCity}
+                              onChange={(e) => setRegCity(e.target.value)}
+                              placeholder="e.g., Dar es Salaam"
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border ${inputBg}`}
+                            />
+                          </div>
+
+                          <div>
+                            <label className={`block text-xs font-bold mb-1.5 ${textTitle}`}>
+                              Street / Delivery Address <span className={`font-normal ${textSub}`}>(Optional)</span>
+                            </label>
+                            <input
+                              type="text"
+                              value={regAddress}
+                              onChange={(e) => setRegAddress(e.target.value)}
+                              placeholder="e.g., Kariakoo, Msimbazi St"
+                              className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-medium border ${inputBg}`}
+                            />
+                          </div>
+                        </div>
+
+                        <div className={`flex items-center justify-end gap-3 pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                          <button
+                            type="button"
+                            disabled={isRegistering}
+                            onClick={() => {
+                              setIsRegisterModalOpen(false);
+                              resetRegisterModal();
+                            }}
+                            className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                              isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isRegistering}
+                            className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white shadow-md shadow-blue-600/20 flex items-center gap-2 transition-all"
+                          >
+                            <UserPlus className="w-4 h-4" />
+                            <span>{isRegistering ? 'Registering...' : 'Register Customer'}</span>
+                          </button>
+                        </div>
+                      </form>
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
             </div>
 

@@ -152,52 +152,43 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
 
           // Ingest Orders
-
           (orders || []).forEach((ord) => {
             if (!ord) return;
 
-            const email = (ord.customerEmail || '').toLowerCase().trim();
+            const email = (ord.customerEmail || ord.customer_email || '').toLowerCase().trim();
+            const phone = (ord.customerPhone || ord.customer_phone || ord.phone || '').trim();
+            const customerId = String(ord.customerId || ord.customer_id || ord.userId || ord.user_id || '').trim();
 
-            let cust = email ? map.get(email) : undefined;
-            if (!cust && ord.customerId) {
-              cust = Array.from(map.values()).find((c) => String(c.id) === String(ord.customerId));
+            let cust: (CustomerProfile & { ordersList: Order[] }) | undefined;
+
+            if (customerId) {
+              cust = Array.from(map.values()).find((c) => String(c.id) === customerId);
             }
-            if (!cust && !email) return;
+            if (!cust && email) {
+              cust = map.get(email);
+            }
+            if (!cust && phone) {
+              cust = Array.from(map.values()).find((c) => String(c.phone || '').trim() === phone);
+            }
 
             if (!cust) {
-
+              const fallbackKey = email || phone || customerId || `order-${ord.id}`;
               cust = {
-
-                id: `cust-${email.replace(/[^a-zA-Z0-9]/g, '_')}`,
-
-                name: ord.customerName || email.split('@')[0],
-
-                email: ord.customerEmail,
-
-                phone: ord.customerPhone || ord.phone || '',
-
-                address: ord.shippingAddress || '',
-
+                id: customerId || `cust-${fallbackKey.replace(/[^a-zA-Z0-9]/g, '_')}`,
+                name: ord.customerName || ord.customer_name || email.split('@')[0] || phone || 'Customer',
+                email: ord.customerEmail || ord.customer_email || '',
+                phone: phone,
+                address: ord.shippingAddress || ord.shipping_address || '',
                 city: ord.city || '',
-
                 totalOrders: 0,
-
                 totalItemsPurchased: 0,
-
                 lifetimeValue: 0,
-
                 lastOrder: undefined,
-
                 notes: '',
-
                 tier: 'Standard',
-
                 ordersList: [],
-
               };
-
-              map.set(email, cust);
-
+              map.set(fallbackKey, cust);
             }
 
 

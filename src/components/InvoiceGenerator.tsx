@@ -1773,7 +1773,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
             ) : (
               <>
                 <Building2 className="w-3.5 h-3.5 text-blue-700" />
-                {docType === 'proforma' ? 'QUOTED TO:' : 'BILL TO / SHIP TO:'}
+                {docType === 'proforma' ? 'BILL TO:' : 'BILL TO / SHIP TO:'}
               </>
             )}
           </p>
@@ -2733,7 +2733,7 @@ export const InvoiceGenerator: React.FC<InvoiceGeneratorProps> = ({
               ) : (
                 <>
                   <Building2 className="w-3 h-3 text-blue-700" />
-                  {docType === 'proforma' ? 'QUOTED TO' : 'BILL TO / CUSTOMER'}
+                  {docType === 'proforma' ? 'BILL TO' : 'BILL TO / CUSTOMER'}
                 </>
               )}
             </span>
